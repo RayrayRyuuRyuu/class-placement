@@ -145,11 +145,7 @@ header {
 .pill.model { color: #16a34a; background: #fff; border-color: #bbf7d0; }
 .pill.model.on { background: var(--c-model); border-color: #059669; color: #fff; font-weight: 900; box-shadow: 0 1px 3px rgba(5,150,105,0.25); }
 
-.pill.base { color: #475569; background: #fff; border-color: #cbd5e1; }
-.pill.base.val-1 { color: #047857; background: #d1fae5; border-color: #34d399; font-weight: 900; }
-.pill.base.val-2 { color: #0369a1; background: #e0f2fe; border-color: #7dd3fc; font-weight: 800; }
-.pill.base.val-4 { color: #b45309; background: #fef3c7; border-color: #fbbf24; font-weight: 800; }
-.pill.base.val-5 { color: #be123c; background: #ffe4e6; border-color: #fb7185; font-weight: 900; }
+.pill.base { color: #334155; background: #fff; border-color: #cbd5e1; font-weight: 800; min-width: 28px; justify-content: center; }
 
 .pill.parent { color: #64748b; background: #fff; border-color: #e2e8f0; }
 .pill.parent.on { background: var(--c-parent); border-color: #7c3aed; color: #fff; font-weight: 900; }
@@ -476,10 +472,7 @@ table.origin-table td.warn-high { background: #fef3c7; color: #b45309; font-weig
 .done-badge.study { background: var(--c-study); color: #000; }
 .done-badge.spec { background: var(--c-spec); color: #fff; }
 .done-badge.model { background: var(--c-model); color: #fff; }
-.done-badge.base-1 { background: #d1fae5; color: #047857; }
-.done-badge.base-2 { background: #e0f2fe; color: #0369a1; }
-.done-badge.base-4 { background: #fef3c7; color: #b45309; }
-.done-badge.base-5 { background: #ffe4e6; color: #be123c; }
+.done-badge.base-num { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
 .done-badge.parent { background: var(--c-parent); color: #fff; }
 .done-badge.trans { background: var(--c-trans); color: #fff; }
 .done-score {
@@ -1691,7 +1684,7 @@ function createDoneRow(s, num){
 
   const badges = [];
   const baseVal = (s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 3;
-  if(baseVal !== 3) badges.push(`<span class="done-badge base-${baseVal}">성향${baseVal}</span>`);
+  badges.push(`<span class="done-badge base-num">${baseVal}</span>`);
   if(s.isModel) badges.push(`<span class="done-badge model">모범</span>`);
   if(s.life > 0) badges.push(`<span class="done-badge life">생활${s.life}</span>`);
   if(s.agg > 0) badges.push(`<span class="done-badge agg">공격${s.agg}</span>`);
@@ -1761,7 +1754,7 @@ function createInputRow(s, num){
     <div class="st-right">
       <!-- 위 줄: 특성 평가 버튼들 -->
       <div class="btn-row row-top">
-        <button class="pill base ${(s.baseScore ?? 3) !== 3 ? 'val-' + s.baseScore : ''}" onclick="openScorePopover(event, '${s.id}', 'baseScore', 5)">성향${s.baseScore ?? 3}</button>
+        <button class="pill base" onclick="openScorePopover(event, '${s.id}', 'baseScore', 5)">${s.baseScore ?? 3}</button>
         <button class="pill model ${s.isModel ? 'on' : ''}" onclick="toggleFlag('${s.id}', 'isModel')">모범</button>
         <button class="pill life ${s.life > 0 ? 'on' : ''}" onclick="openScorePopover(event, '${s.id}', 'life', 3)">생활${s.life || 0}</button>
         <button class="pill agg ${s.agg > 0 ? 'on' : ''}" onclick="openScorePopover(event, '${s.id}', 'agg', 3)">공격${s.agg || 0}</button>
@@ -1825,25 +1818,17 @@ function openScorePopover(e, sId, key, maxVal){
   activeScoreKey = key;
   if(!activeScoreStudent) return;
 
-  const keyLabels = { baseScore: '성향 점수', life: '생활부진', agg: '공격성', study: '학습부진' };
+  const keyLabels = { baseScore: '점수', life: '생활부진', agg: '공격성', study: '학습부진' };
   const pop = document.getElementById('scorePopover');
   const curVal = key === 'baseScore' ? (activeScoreStudent.baseScore ?? 3) : (activeScoreStudent[key] || 0);
 
   let optsHtml = '';
   if(key === 'baseScore'){
-    const baseLabels = {
-      1: '1점 (매우 든든·무난)',
-      2: '2점 (든든한 편)',
-      3: '3점 (보통 · 기본)',
-      4: '4점 (조금 손감)',
-      5: '5점 (손 많이 감)'
-    };
     for(let v = 1; v <= 5; v++){
       const isSel = (v === curVal);
       optsHtml += `
-        <button class="pop-opt ${isSel ? 'selected' : ''}" onclick="selectScoreValue(${v})">
-          <span>${baseLabels[v]}</span>
-          <span style="font-size:11px; color:${isSel ? 'var(--pri)' : '#94a3b8'};">${v}점</span>
+        <button class="pop-opt ${isSel ? 'selected' : ''}" onclick="selectScoreValue(${v})" style="justify-content:center;">
+          <span style="font-size:14px; font-weight:800;">${v}</span>
         </button>
       `;
     }
@@ -1869,14 +1854,14 @@ function openScorePopover(e, sId, key, maxVal){
 
   const rect = e.currentTarget.getBoundingClientRect();
   pop.style.display = 'flex';
-  const popW = key === 'baseScore' ? 185 : 160;
+  const popW = key === 'baseScore' ? 120 : 160;
   pop.style.minWidth = popW + 'px';
   let left = rect.left;
   if(left + popW > window.innerWidth - 10) left = window.innerWidth - popW - 10;
   if(left < 10) left = 10;
 
   let top = rect.bottom + 4;
-  const estH = key === 'baseScore' ? 235 : 180;
+  const estH = key === 'baseScore' ? 220 : 180;
   if(top + estH > window.innerHeight) top = Math.max(10, rect.top - estH);
 
   pop.style.left = left + 'px';
@@ -2729,9 +2714,7 @@ function createStudentBoardCard(s, curSym, isConflict){
   });
 
   const baseVal = (s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 3;
-  const baseBadge = baseVal !== 3
-    ? `<span style="font-size:9.5px;font-weight:800;padding:0 4px;border-radius:4px;${baseVal <= 2 ? 'background:#e0f2fe;color:#0369a1;' : 'background:#fef3c7;color:#b45309;'}">${baseVal}</span>`
-    : '';
+  const baseBadge = `<span style="font-size:10px;font-weight:800;padding:0 4px;border-radius:4px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">${baseVal}</span>`;
 
   card.innerHTML = `
     <div class="c-top">
@@ -2811,7 +2794,7 @@ function showDotPopover(event, sId, cSym){
   const pop = document.getElementById('dotPopover');
   pop.innerHTML = `
     <h4>[3-${s.g3Class}반] ${esc(s.name)} (${s.gender})</h4>
-    <div class="popover-row"><span>성향 점수:</span> <b>${s.baseScore ?? 3}점</b></div>
+    <div class="popover-row"><span>기본 점수:</span> <b>${s.baseScore ?? 3}</b></div>
     <div class="popover-row"><span>생활부진:</span> <b>${s.life ? s.life + '단계' : '0'}</b></div>
     <div class="popover-row"><span>공격성:</span> <b>${s.agg ? s.agg + '단계' : '0'}</b></div>
     <div class="popover-row"><span>학습부진:</span> <b>${s.study ? s.study + '단계' : '0'}</b></div>
@@ -2903,6 +2886,8 @@ async function downloadExcel(){
       else if((s.joinWith || []).length) remark = '쌍생아/합반';
 
       let note = '';
+      const baseVal = (s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 3;
+      note += `${baseVal} `;
       if(s.agg > 0) note += `공격${s.agg} `;
       if(s.life > 0) note += `생활${s.life} `;
       if(s.isModel) note += `모범 `;

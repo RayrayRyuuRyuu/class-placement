@@ -60,6 +60,7 @@ header {
 .class-tabs {
   display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 12px;
   scrollbar-width: none;
+  min-height: 54px;
 }
 .class-tabs::-webkit-scrollbar { display: none; }
 .c-tab {
@@ -1108,8 +1109,9 @@ function doToggleCurrentClassDone(){
   }
 }
 
-function renderG3Tabs(){
+function renderG3Tabs(scrollTab = false){
   const wrap = document.getElementById('g3Tabs');
+  if(!wrap) return;
   wrap.innerHTML = '';
   for(let i=1; i<=NUM_G3; i++){
     const list = (g3Data[i] || []).filter(s => s.name && s.name.trim().length > 0);
@@ -1118,11 +1120,32 @@ function renderG3Tabs(){
     const isDone = !!classDone[i];
     const tab = document.createElement('div');
     tab.className = 'c-tab' + (i === curClass ? ' active' : '');
-    tab.onclick = () => { curClass = i; renderG3Tabs(); renderStudentList(); };
+    tab.setAttribute('data-class', String(i));
+    tab.onclick = () => { curClass = i; renderG3Tabs(true); renderStudentList(); };
     tab.innerHTML = `<span>${i}반${isDone ? ' ✅' : ''}</span><span class="cnt">${list.length}명 (남${m}·여${f})</span>`;
     wrap.appendChild(tab);
-    if(i === curClass) setTimeout(() => tab.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }), 10);
+    if(scrollTab && i === curClass){
+      setTimeout(() => {
+        try {
+          const wrapRect = wrap.getBoundingClientRect();
+          const tabRect = tab.getBoundingClientRect();
+          if(tabRect.left < wrapRect.left || tabRect.right > wrapRect.right){
+            wrap.scrollLeft += (tabRect.left - wrapRect.left) - (wrap.clientWidth / 2 - tab.clientWidth / 2);
+          }
+        } catch(err){}
+      }, 10);
+    }
   }
+}
+
+function updateG3TabSummary(c){
+  const tab = document.querySelector(`.c-tab[data-class="${c}"]`);
+  if(!tab) return;
+  const list = (g3Data[c] || []).filter(s => s.name && s.name.trim().length > 0);
+  const m = list.filter(s => s.gender === '남' && !s.isTrans).length;
+  const f = list.filter(s => s.gender === '여' && !s.isTrans).length;
+  const isDone = !!classDone[c];
+  tab.innerHTML = `<span>${c}반${isDone ? ' ✅' : ''}</span><span class="cnt">${list.length}명 (남${m}·여${f})</span>`;
 }
 
 /* ══ 4. 1단계: 명단 입력(1~25번) & 특성 평가 화면 ══ */
@@ -1196,7 +1219,7 @@ function handleRosterNameInput(id, val, el, idx){
 
   const row = document.getElementById(`roster_row_${id}`);
   if(row) row.classList.toggle('has-name', s.name.length > 0);
-  renderG3Tabs();
+  updateG3TabSummary(curClass);
   updateFooterStats();
   autoSaveLocal();
 }
@@ -1249,8 +1272,9 @@ function toggleRosterGender(id, idx){
       el.textContent = s.gender;
       el.className = `gender-input-box ${s.gender === '남' ? 'm' : 'f'}`;
     }
-    renderG3Tabs();
+    updateG3TabSummary(curClass);
     updateFooterStats();
+    autoSaveLocal();
   }
 }
 
@@ -3014,7 +3038,7 @@ function initAppAuth(){
     if(e.touches.length !== 1){ ignoreSwipe = true; return; }
     const t = e.target;
     // 카드 드래그, 가로 스크롤 영역(탭, 원적표), 텍스트영역에서는 스와이프 무시
-    if(t.closest('.s-card, .class-tabs, .origin-table-wrap, textarea, select')){
+    if(t.closest('.s-card, .class-tabs, .origin-table-wrap, textarea, select, input')){
       ignoreSwipe = true;
       return;
     }

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>학급 반편성 프로그램</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 :root {
   --bg: #f8f6f0;
@@ -740,6 +741,7 @@ table.origin-table td.warn-high { background: #fef3c7; color: #b45309; font-weig
     <button class="step-btn" onclick="goStep(3)">3. 엑셀출력</button>
   </div>
   <div class="user-session" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto;">
+    <span id="cloudSyncBadge" style="font-size:11px; font-weight:800; padding:4px 8px; border-radius:6px; background:#fefce8; color:#a16207; border:1px solid #fde047;">🟡 연결 중</span>
     <span class="user-badge" id="currentTeacherBadge" style="background:#eff6ff; color:#1d4ed8; font-size:12px; font-weight:800; padding:4px 9px; border-radius:6px; border:1px solid #bfdbfe;">🏫 1반 담임</span>
     <button class="btn" style="padding:4px 9px; font-size:12px;" onclick="openClassSwitchModal()">🔄 반 변경</button>
   </div>
@@ -833,6 +835,15 @@ table.origin-table td.warn-high { background: #fef3c7; color: #b45309; font-weig
         </button>
         <button class="btn success" style="padding:12px 20px; font-size:15px; font-weight:900;" onclick="copyExcelTable()">
           📋 엑셀에 바로 붙여넣기 복사
+        </button>
+      </div>
+
+      <div style="margin-top:26px; padding-top:20px; border-top:1px dashed #cbd5e1;">
+        <p style="font-size:12.5px; color:#64748b; margin:0 0 12px 0; line-height:1.5;">
+          ⚠️ 모든 반편성 협의와 엑셀 다운로드가 끝났다면,<br>학생 개인정보 보호를 위해 서버에 저장된 데이터를 완전히 삭제해 주세요.
+        </p>
+        <button class="btn" style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:10px 20px; font-size:13.5px; font-weight:900;" onclick="confirmDeleteAllCloudData()">
+          🗑️ 서버 데이터 완전 삭제 (작업 종료)
         </button>
       </div>
 
@@ -1023,8 +1034,41 @@ function goStep(step){
 }
 
 
-/* ══ 로컬 스토리지 자동 저장 (브라우저/창을 닫아도 데이터 안전 보관) ══ */
-function autoSaveLocal(){
+/* ══ 로컬 스토리지 + Supabase 실시간 클라우드 동기화 ══ */
+const SB_URL = 'https://qnvtnbeoqnbykwmqlasp.supabase.co';
+const SB_KEY = 'sb_publishable_g6ueqIKFG3WiRBcqoHUvYg_YDoqb9tQ';
+const SB_TABLE = 'class_placement_state';
+
+let sbClient = null;
+let sbChannel = null;
+let cloudSyncInited = false;
+let cloudPollTimer = null;
+const pendingClassTimers = {};
+let pendingG4Timer = null;
+const lastLocalWriteAt = {};
+
+function setCloudBadge(state, text){
+  const el = document.getElementById('cloudSyncBadge');
+  if(!el) return;
+  if(state === 'live'){
+    el.style.background = '#ecfdf5';
+    el.style.color = '#047857';
+    el.style.borderColor = '#a7f3d0';
+    el.textContent = text || '🟢 실시간 연동';
+  } else if(state === 'syncing'){
+    el.style.background = '#eff6ff';
+    el.style.color = '#1d4ed8';
+    el.style.borderColor = '#bfdbfe';
+    el.textContent = text || '🔄 동기화 중';
+  } else {
+    el.style.background = '#fef2f2';
+    el.style.color = '#dc2626';
+    el.style.borderColor = '#fecaca';
+    el.textContent = text || '🔴 연결 확인';
+  }
+}
+
+function autoSaveLocalOnly(){
   try {
     const payload = {
       g3Data: g3Data,
@@ -1034,6 +1078,216 @@ function autoSaveLocal(){
     };
     localStorage.setItem('class_placement_db_v1', JSON.stringify(payload));
   } catch(e){}
+}
+
+function autoSaveLocal(changedClass){
+  autoSaveLocalOnly();
+  scheduleCloudSaveClass(changedClass || curClass);
+}
+
+async function sbUpsertRow(roomKey, dataObj){
+  lastLocalWriteAt[roomKey] = Date.now();
+  setCloudBadge('syncing', '🔄 저장 중');
+  try {
+    const res = await fetch(`${SB_URL}/rest/v1/${SB_TABLE}`, {
+      method: 'POST',
+      headers: {
+        'apikey': SB_KEY,
+        'Content-Type': 'application/json',
+        'Prefer': 'resolution=merge-duplicates,return=minimal'
+      },
+      body: JSON.stringify({ room_key: roomKey, data: dataObj })
+    });
+    if(res.ok){
+      setCloudBadge('live', '🟢 실시간 연동');
+    } else {
+      setCloudBadge('offline', '🔴 저장 오류');
+    }
+  } catch(e){
+    setCloudBadge('offline', '🔴 오프라인');
+  }
+}
+
+function scheduleCloudSaveClass(cls){
+  if(!cls) return;
+  if(pendingClassTimers[cls]) clearTimeout(pendingClassTimers[cls]);
+  pendingClassTimers[cls] = setTimeout(() => {
+    delete pendingClassTimers[cls];
+    const rk = 'class_' + cls;
+    const payload = {
+      list: g3Data[cls] || [],
+      done: !!classDone[cls],
+      updatedAt: Date.now()
+    };
+    sbUpsertRow(rk, payload);
+  }, 400);
+}
+
+function scheduleCloudSaveG4(){
+  if(pendingG4Timer) clearTimeout(pendingG4Timer);
+  pendingG4Timer = setTimeout(() => {
+    pendingG4Timer = null;
+    sbUpsertRow('g4_board', { g4: g4Data, updatedAt: Date.now() });
+  }, 250);
+}
+
+function isTypingInCurrentClass(cls){
+  if(curStep !== 1 || curClass !== cls) return false;
+  const ae = document.activeElement;
+  return !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+}
+
+function applyCloudRow(row, silent = true){
+  if(!row || !row.room_key) return false;
+  const rk = row.room_key;
+  const d = row.data;
+  if(!d) return false;
+  if(Date.now() - (lastLocalWriteAt[rk] || 0) < 2500) return false;
+
+  if(rk.startsWith('class_')){
+    const c = parseInt(rk.replace('class_', ''), 10);
+    if(!c || c < 1 || c > NUM_G3) return false;
+    if(isTypingInCurrentClass(c)) return false;
+
+    const remoteJson = JSON.stringify({ list: d.list || [], done: !!d.done });
+    const localJson = JSON.stringify({ list: g3Data[c] || [], done: !!classDone[c] });
+    if(remoteJson === localJson) return false;
+
+    g3Data[c] = Array.isArray(d.list) ? d.list : [];
+    classDone[c] = !!d.done;
+    ensureClassSlots(c);
+    autoSaveLocalOnly();
+    if(curStep === 1){
+      renderG3Tabs();
+      if(curClass === c) renderStudentList();
+    } else if(curStep === 2){
+      updateSummaryBar();
+    }
+    return true;
+  } else if(rk === 'g4_board' && d.g4){
+    const remoteJson = JSON.stringify(d.g4);
+    const localJson = JSON.stringify(g4Data);
+    if(remoteJson === localJson) return false;
+
+    g4Data = d.g4;
+    G4_SYMBOLS.forEach(sym => { if(!Array.isArray(g4Data[sym])) g4Data[sym] = []; });
+    autoSaveLocalOnly();
+    if(curStep === 2){
+      renderBoard();
+      updateSummaryBar();
+      if(!silent) showToast('🔄 다른 선생님의 배정 변경사항이 반영되었습니다.', 1800);
+    }
+    return true;
+  }
+  return false;
+}
+
+async function loadAllFromCloud(silent = true){
+  try {
+    const res = await fetch(`${SB_URL}/rest/v1/${SB_TABLE}?select=room_key,data`, {
+      headers: { 'apikey': SB_KEY }
+    });
+    if(!res.ok){
+      setCloudBadge('offline', '🔴 연결 오류');
+      return;
+    }
+    const rows = await res.json();
+    let changed = false;
+    if(Array.isArray(rows)){
+      rows.forEach(r => {
+        if(applyCloudRow(r, silent)) changed = true;
+      });
+    }
+    setCloudBadge('live', '🟢 실시간 연동');
+    if(changed){
+      updateFooterStats();
+    }
+  } catch(e){
+    setCloudBadge('offline', '🔴 오프라인');
+  }
+}
+
+function initCloudSync(){
+  loadAllFromCloud(true);
+  if(cloudSyncInited) return;
+  cloudSyncInited = true;
+
+  try {
+    if(window.supabase && window.supabase.createClient){
+      sbClient = window.supabase.createClient(SB_URL, SB_KEY);
+      sbChannel = sbClient
+        .channel('class_placement_realtime')
+        .on('postgres_changes', { event: '*', schema: 'public', table: SB_TABLE }, (payload) => {
+          if(payload.eventType === 'DELETE'){
+            const oldKey = payload.old && payload.old.room_key;
+            if(oldKey && Date.now() - (lastLocalWriteAt[oldKey] || 0) > 2500){
+              if(oldKey.startsWith('class_')){
+                const c = parseInt(oldKey.replace('class_', ''), 10);
+                if(c >= 1 && c <= NUM_G3){
+                  g3Data[c] = [];
+                  classDone[c] = false;
+                  ensureClassSlots(c);
+                  autoSaveLocalOnly();
+                  if(curStep === 1){ renderG3Tabs(); if(curClass === c) renderStudentList(); }
+                }
+              } else if(oldKey === 'g4_board'){
+                G4_SYMBOLS.forEach(s => g4Data[s] = []);
+                autoSaveLocalOnly();
+                if(curStep === 2){ renderBoard(); updateSummaryBar(); }
+              }
+            }
+          } else if(payload.new){
+            applyCloudRow(payload.new, false);
+          }
+        })
+        .subscribe((status) => {
+          if(status === 'SUBSCRIBED'){
+            setCloudBadge('live', '🟢 실시간 연동');
+          }
+        });
+    }
+  } catch(e){}
+
+  // 학교 Wi-Fi 등에서 WebSocket이 끊겨도 5초마다 자동 동기화
+  cloudPollTimer = setInterval(() => {
+    if(document.visibilityState === 'visible'){
+      loadAllFromCloud(false);
+    }
+  }, 5000);
+}
+
+function confirmDeleteAllCloudData(){
+  showConfirm(
+    '⚠️ 정말로 서버(클라우드)에 저장된 <b>모든 반 명단과 반편성 데이터</b>를 완전히 삭제할까요?<br><span style="font-size:12px;color:#dc2626;">삭제 전 반드시 [엑셀 다운로드]를 완료해 주세요! 이 작업은 되돌릴 수 없습니다.</span>',
+    async () => {
+      setCloudBadge('syncing', '🔄 삭제 중');
+      try {
+        const res = await fetch(`${SB_URL}/rest/v1/${SB_TABLE}?room_key=neq.__none__`, {
+          method: 'DELETE',
+          headers: { 'apikey': SB_KEY }
+        });
+        if(!res.ok) throw new Error('HTTP ' + res.status);
+        lastLocalWriteAt['g4_board'] = Date.now();
+        for(let i=1; i<=NUM_G3; i++){
+          lastLocalWriteAt['class_' + i] = Date.now();
+          g3Data[i] = [];
+          classDone[i] = false;
+          ensureClassSlots(i);
+        }
+        G4_SYMBOLS.forEach(s => g4Data[s] = []);
+        try { localStorage.removeItem('class_placement_db_v1'); } catch(e){}
+        renderG3Tabs();
+        renderStudentList();
+        renderBoard();
+        updateFooterStats();
+        setCloudBadge('live', '🟢 초기화 완료');
+        showToast('✅ 서버와 기기의 모든 반편성 데이터가 완전히 삭제되었습니다.', 3500);
+      } catch(e){
+        setCloudBadge('offline', '🔴 삭제 실패');
+        showToast('❌ 서버 삭제 중 오류가 발생했습니다. 인터넷 연결을 확인해 주세요.', 3500);
+      }
+    }
+  );
 }
 
 function loadSavedLocalData(){
@@ -1102,6 +1356,7 @@ function doToggleCurrentClassDone(){
   classDone[curClass] = !classDone[curClass];
   renderG3Tabs();
   renderStudentList();
+  autoSaveLocal(curClass);
   if(classDone[curClass]){
     showToast(`${curClass}반 입력 완료! 입력된 학생만 깔끔하게 표시합니다.`);
   } else {
@@ -1993,6 +2248,8 @@ function runAutoAssign(notify = false){
     renderBoard();
     showToast('반편성 최적화 재배정이 완료되었습니다!');
   }
+  autoSaveLocalOnly();
+  scheduleCloudSaveG4();
 }
 
 function distributeGroup(list, gender){
@@ -2487,6 +2744,8 @@ function handleSwapStudents(src, dest){
   g4Data[c2].push(s1);
 
   renderBoard();
+  autoSaveLocalOnly();
+  scheduleCloudSaveG4();
 
   const confs = getConflicts();
   const involvedConf = confs.find(c => c.s1.id === s1.id || c.s2.id === s1.id || c.s1.id === s2.id || c.s2.id === s2.id);
@@ -2935,6 +3194,7 @@ function tryLoginGate(){
     goStep(1);
     renderG3Tabs();
     renderStudentList();
+    initCloudSync();
     showToast(`환영합니다! ${curClass}반 화면으로 입장했습니다.`);
   } else {
     errBox.textContent = '비밀번호가 올바르지 않습니다. 다시 입력해 주세요.';
@@ -3016,6 +3276,7 @@ function initAppAuth(){
     selectedGateClass = curClass;
     document.getElementById('loginGate').style.display = 'none';
     document.getElementById('currentTeacherBadge').textContent = `🏫 ${curClass}반 담임`;
+    initCloudSync();
   } else {
     // 앱/브라우저를 아예 껐다가 새로 들어왔을 때: 비번 5630 입력창 띄우기
     try { sessionStorage.removeItem('class_placement_auth'); } catch(e){}

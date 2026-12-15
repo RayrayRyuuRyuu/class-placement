@@ -251,6 +251,51 @@ header {
   50% { border-color: #f87171; }
 }
 
+/* ══ 맞교환 추천(⇄) ══ */
+.s-card .swaprec-btn {
+  flex: 0 0 auto; width: 17px; height: 17px; padding: 0; margin-left: 2px;
+  border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; color: #64748b;
+  font-size: 10.5px; font-weight: 900; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  opacity: .62; transition: all .12s;
+}
+.s-card:hover .swaprec-btn { opacity: 1; border-color: #93c5fd; color: #2563eb; }
+.s-card .swaprec-btn:hover { background: #eff6ff; border-color: #60a5fa; }
+.s-card.swaprec-src {
+  border: 2px solid #2563eb !important; background: #dbeafe !important;
+  box-shadow: 0 0 0 3px rgba(37,99,235,.28); opacity: 1 !important;
+}
+.s-card.swaprec-rec {
+  border: 2px solid #16a34a !important; background: #dcfce7 !important;
+  box-shadow: 0 0 0 2px rgba(22,163,74,.20); opacity: 1 !important;
+}
+.s-card.swaprec-rec:hover { box-shadow: 0 0 0 3px rgba(22,163,74,.40); }
+.s-card.swaprec-dim { opacity: .45; }
+.s-card.swaprec-dim:hover { filter: none; box-shadow: none; }
+.s-card.swaprec-dim .swaprec-btn { display: none; }
+.swaprec-tag {
+  align-self: flex-start; font-size: 9px; font-weight: 900; line-height: 1.25;
+  padding: 1px 4px; border-radius: 4px; white-space: nowrap;
+}
+.swaprec-tag.src { background: #1d4ed8; color: #fff; }
+.swaprec-tag.rec { background: #16a34a; color: #fff; }
+
+#swapRecBanner {
+  display: none; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: #eff6ff; border: 2px solid #2563eb; border-radius: 10px;
+  padding: 7px 10px; margin-bottom: 10px; box-shadow: 0 4px 14px rgba(15,23,42,.12);
+  position: sticky; top: 52px; z-index: 60;
+}
+#swapRecBanner.on { display: flex; }
+#swapRecBanner .sb-main { font-size: 12.5px; font-weight: 900; color: #1e293b; }
+#swapRecBanner .sb-hint { font-size: 11.5px; font-weight: 700; color: #15803d; }
+#swapRecBanner .sb-count { font-size: 11px; font-weight: 800; color: #1d4ed8; background: #dbeafe; border-radius: 999px; padding: 2px 8px; }
+#swapRecBanner .sb-cancel {
+  margin-left: auto; border: 1px solid #93c5fd; background: #fff; color: #1d4ed8;
+  font-size: 11.5px; font-weight: 900; border-radius: 7px; padding: 4px 10px; cursor: pointer;
+}
+#swapRecBanner .sb-cancel:hover { background: #dbeafe; }
+
 .s-card .c-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .s-card .name-wrap { display: flex; align-items: center; gap: 4px; }
 .s-card .old-badge { font-size: 9.5px; font-weight: 800; padding: 1px 3px; border-radius: 3px; background: #f1f5f9; color: #475569; }
@@ -797,10 +842,13 @@ table.origin-table td.warn-high { background: #fef3c7; color: #b45309; font-weig
       <span style="margin-left:auto; font-size:11px; color:#64748b;">(점을 누르면 상세 사유가 팝오버로 뜹니다)</span>
     </div>
 
+    <!-- 맞교환 추천 모드: 상단 컴팩트 배너 -->
+    <div id="swapRecBanner"></div>
+
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
       <div style="display:flex; gap:8px; align-items:center;">
         <button class="btn pri" onclick="confirmAndRunAutoAssign()" style="padding:8px 16px; font-weight:900;">✨ 10개 반 자동 배정 실행하기</button>
-        <span style="font-size:12px; color:var(--sub);">💡 학생 카드를 누르고 다른 학생을 누르면 <b>1:1 맞바꾸기(스왑)</b>됩니다.</span>
+        <span style="font-size:12px; color:var(--sub);">💡 학생 카드를 누르고 다른 학생을 누르면 <b>1:1 맞바꾸기(스왑)</b>됩니다. 카드의 <b>⇄</b> 버튼이면 조건에 맞는 학생을 초록색으로 추천합니다.</span>
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <div style="display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#fff;">
@@ -1012,10 +1060,12 @@ let curSingleG4 = '가';
 
 let activePlusStudentId = null;
 let tapSwapSource = null;
+let dragSource = null;   // 드래그·터치 스왑의 출발 카드 (선언 누락으로 일반 클릭이 오류나던 문제 수정)
 
 /* ══ 2. 탭 이동 ══ */
 function goStep(step){
   curStep = step;
+  if(step !== 2) swapRecSource = null;
   document.querySelectorAll('.step-btn').forEach((b, i) => {
     b.classList.toggle('active', i + 1 === step);
   });
@@ -2234,6 +2284,7 @@ function getAllStudents(){
 
 
 function confirmAndRunAutoAssign(){
+  swapRecSource = null;
   const all = getAllStudents();
   if(all.length === 0){
     showToast('입력된 학생이 없습니다. [1. 현재]에서 이름을 먼저 입력해 주세요!');
@@ -2461,6 +2512,146 @@ function executeSwap(s1, s2, c1, c2){
   g4Data[c2].push(s1);
 }
 
+/* ══ 12-b. 맞교환 추천 모드 (⇄) ══ */
+let swapRecSource = null;          // '바꿀 학생' id (null이면 모드 꺼짐)
+let swapRecSet = new Set();        // 초록색 추천 학생 id
+let swapRecNearSet = new Set();    // 맞교환은 가능하지만 모범 여부가 다른 근접 후보
+let lastAutoSwapAt = 0;            // 모바일 터치 직후 click 중복 처리 방지
+
+// 한 학생이 다른 반 학생과 맞교환해도 되는지 (성별·점수·규칙)
+function isSwapRecCandidate(src, cand, c1, c2){
+  if(!src || !cand) return false;
+  if(src.id === cand.id) return false;
+  if(src.isTrans || cand.isTrans) return false;
+  if((src.joinWith || []).length || (cand.joinWith || []).length) return false;
+  if(cand.gender !== src.gender) return false;
+  if(Math.abs(calcStudentScore(src) - calcStudentScore(cand)) > 1) return false;
+  if(!c1 || !c2 || c1 === c2) return false;
+  return canSwap(src, cand, c1, c2);
+}
+
+// {green: 바로 바꿀 수 있는 초록 추천, near: 모범 여부만 다른 후보}
+function getSwapRecommendations(src){
+  const green = [], near = [];
+  if(!src) return { green, near };
+  const c1 = findG4ClassOf(src.id);
+  if(!c1) return { green, near };
+  const passed = [];
+  G4_SYMBOLS.forEach(sym => {
+    if(sym === c1) return;
+    (g4Data[sym] || []).forEach(cand => {
+      if(isSwapRecCandidate(src, cand, c1, sym)) passed.push(cand);
+    });
+  });
+  // 모범생은 모범생끼리(같은 isModel 여부) 우선, 그런 후보가 없으면 점수·성별 기준으로 추천
+  const sameModel = passed.filter(c => !!c.isModel === !!src.isModel);
+  if(sameModel.length){
+    sameModel.forEach(c => green.push(c));
+    passed.filter(c => !!c.isModel !== !!src.isModel).forEach(c => near.push(c));
+  } else {
+    passed.forEach(c => green.push(c));
+  }
+  green.sort((a, b) => Math.abs(calcStudentScore(src) - calcStudentScore(a)) - Math.abs(calcStudentScore(src) - calcStudentScore(b)) || a.name.localeCompare(b.name, 'ko'));
+  return { green, near };
+}
+
+function refreshSwapRecState(){
+  swapRecSet = new Set();
+  swapRecNearSet = new Set();
+  if(!swapRecSource) return;
+  const src = findStudentById(swapRecSource);
+  if(!src){ swapRecSource = null; return; }
+  const rec = getSwapRecommendations(src);
+  rec.green.forEach(c => swapRecSet.add(c.id));
+  rec.near.forEach(c => swapRecNearSet.add(c.id));
+}
+
+function startSwapRecommend(ev, sId){
+  if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+  const s = findStudentById(sId);
+  if(!s) return;
+  if(s.isTrans){ showToast('✈️ 전학 예정 학생은 맞교환 대상이 될 수 없어요.', 2400); return; }
+  if((s.joinWith || []).length){ showToast('🤝 쌍둥이 합반 학생은 짝과 함께 움직여야 해서 추천 맞교환에서 빼두었어요.', 2800); return; }
+  if(curStep !== 2 || viewMode !== '4th'){ showToast('2. 반배정 보드에서만 맞교환 추천을 쓸 수 있어요.', 2400); return; }
+  const pop = document.getElementById('dotPopover');
+  if(pop) pop.style.display = 'none';
+  tapSwapSource = null;
+  swapRecSource = (swapRecSource === sId) ? null : sId;
+  // 추천 대상은 다른 반에 있으므로 10개 반 나란히 보기로 전환
+  if(swapRecSource && viewLayout !== 'all'){
+    viewLayout = 'all';
+    viewMode = '4th';
+    document.getElementById('btnLayoutAll').style.background = '#e2e8f0';
+    document.getElementById('btnLayoutSingle').style.background = '#fff';
+    document.getElementById('btnView3rd').style.background = '#fff';
+    document.getElementById('g4SingleTabs').style.display = 'none';
+  }
+  renderBoard();
+  if(swapRecSource && swapRecSet.size === 0){
+    showToast(`[${s.name}] 조건에 맞는 추천 학생이 없어요. (같은 성별 · 부담점수 차 1점 이내 · 충돌 없음)`, 3600);
+  }
+}
+
+function cancelSwapRecommend(){
+  swapRecSource = null;
+  renderBoard();
+}
+
+function handleSwapRecCardClick(sId){
+  const src = swapRecSource ? findStudentById(swapRecSource) : null;
+  if(!src) return;
+  if(sId === src.id){ swapRecSource = null; renderBoard(); return; }
+  if(!swapRecSet.has(sId)){
+    showToast('초록색으로 표시된 추천 학생을 누르면 바로 자리가 바뀝니다.', 1900);
+    return;
+  }
+  confirmSwapRecommend(sId);
+}
+
+function confirmSwapRecommend(targetId){
+  const src = swapRecSource ? findStudentById(swapRecSource) : null;
+  const tgt = findStudentById(targetId);
+  if(!src || !tgt) return;
+  const c1 = findG4ClassOf(src.id);
+  const c2 = findG4ClassOf(tgt.id);
+  if(!c1 || !c2 || c1 === c2) return;
+  if(!isSwapRecCandidate(src, tgt, c1, c2)){
+    showToast('이 두 학생은 지금 맞바꿀 수 없어요. (분반·동명이인 규칙)', 2600);
+    renderBoard();
+    return;
+  }
+  executeSwap(src, tgt, c1, c2);
+  swapRecSource = null;
+  lastAutoSwapAt = Date.now();
+  renderBoard();
+  autoSaveLocalOnly();
+  scheduleCloudSaveG4();
+  showToast(`${src.name} ↔ ${tgt.name} 맞교환 완료`, 2600);
+}
+
+function renderSwapRecBanner(){
+  const el = document.getElementById('swapRecBanner');
+  if(!el) return;
+  const src = swapRecSource ? findStudentById(swapRecSource) : null;
+  if(!src){
+    el.className = '';
+    el.innerHTML = '';
+    return;
+  }
+  const cur = findG4ClassOf(src.id) || '';
+  const cnt = swapRecSet.size;
+  const nearCnt = swapRecNearSet.size;
+  el.innerHTML = `
+    <span class="sb-main">⇄ 맞교환 대상 선택: 3-${src.g3Class} ${esc(src.name)} (${src.gender} · ${calcStudentScore(src)}점)</span>
+    <span class="sb-hint">초록색 추천 학생을 누르면 바로 자리가 바뀌어요</span>
+    <span class="sb-count">${cur}반 · 추천 ${cnt}명${nearCnt ? ` (모범 여부 다른 후보 ${nearCnt}명)` : ''}</span>
+    <button type="button" class="sb-cancel" onclick="cancelSwapRecommend()">취소</button>
+  `;
+  el.className = 'on';
+  const hdr = document.querySelector('header');
+  el.style.top = ((hdr ? hdr.offsetHeight : 44) + 6) + 'px';
+}
+
 function findG4ClassOf(studentId){
   for(const sym of G4_SYMBOLS){
     if(g4Data[sym].some(s => s.id === studentId)) return sym;
@@ -2557,12 +2748,15 @@ function buildOriginTableHtml(activeList){
 }
 
 function renderBoard(){
+  if(viewMode !== '4th') swapRecSource = null;
+  refreshSwapRecState();
   renderSummaryBar();
   const container = document.getElementById('boardCols');
   container.innerHTML = '';
   const conflicts = getConflicts();
 
   if(viewMode === '3rd'){
+    renderSwapRecBanner();
     for(let c=1; c<=NUM_G3; c++){
       const list = g3Data[c] || [];
       const active = list.filter(s => !s.isTrans);
@@ -2669,13 +2863,19 @@ function renderBoard(){
       });
     }
   });
+
+  renderSwapRecBanner();
 }
 
 function createStudentBoardCard(s, curSym, isConflict){
   const isSelected = tapSwapSource && tapSwapSource.studentId === s.id;
+  const isRecSource = !!swapRecSource && swapRecSource === s.id;
+  const isRecTarget = !!swapRecSource && swapRecSet.has(s.id);
+  const isRecDim = !!swapRecSource && !isRecSource && !isRecTarget;
+  const canRecommend = !s.isTrans;
   const card = document.createElement('div');
   const genderClass = s.gender === '남' ? 'male' : 'female';
-  card.className = `s-card ${genderClass}` + (s.isTrans ? ' is-trans' : '') + (isConflict ? ' conflict' : '') + (isSelected ? ' selected' : '');
+  card.className = `s-card ${genderClass}` + (s.isTrans ? ' is-trans' : '') + (isConflict ? ' conflict' : '') + (isSelected ? ' selected' : '') + (isRecSource ? ' swaprec-src' : '') + (isRecTarget ? ' swaprec-rec' : '') + (isRecDim ? ' swaprec-dim' : '');
   card.draggable = true;
   card.dataset.id = s.id;
   card.dataset.class = curSym;
@@ -2707,15 +2907,27 @@ function createStudentBoardCard(s, curSym, isConflict){
     dragSource = null;
   };
 
-  // 모바일 터치 드래그 & 터치 스왑
+  // 모바일 터치 드래그 & 터치 스왑 (+ 길게 0.5초 누르면 맞교환 추천)
   let touchMoved = false;
+  let longPressTimer = null;
+  let longPressFired = false;
   card.addEventListener('touchstart', (e) => {
     touchMoved = false;
+    longPressFired = false;
     dragSource = { fromClass: curSym, studentId: s.id };
+    if(canRecommend && !(s.joinWith || []).length && curStep === 2 && viewMode === '4th'){
+      clearTimeout(longPressTimer);
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        longPressFired = true;
+        startSwapRecommend(null, s.id);
+      }, 500);
+    }
   }, { passive: true });
 
   card.addEventListener('touchmove', (e) => {
     touchMoved = true;
+    if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
     const touch = e.touches[0];
     const elemBelow = document.elementFromPoint(touch.clientX, touch.clientY);
     const targetCard = elemBelow ? elemBelow.closest('.s-card') : null;
@@ -2726,7 +2938,9 @@ function createStudentBoardCard(s, curSym, isConflict){
   }, { passive: true });
 
   card.addEventListener('touchend', (e) => {
+    if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
     document.querySelectorAll('.s-card').forEach(c => c.classList.remove('swap-target'));
+    if(longPressFired){ longPressFired = false; dragSource = null; return; }
     if(touchMoved){
       const touch = e.changedTouches[0];
       const elemBelow = document.elementFromPoint(touch.clientX, touch.clientY);
@@ -2777,10 +2991,12 @@ function createStudentBoardCard(s, curSym, isConflict){
         <span class="s-name">${esc(s.name)}</span>
         ${baseBadge}
       </div>
+      ${canRecommend ? `<button type="button" class="swaprec-btn" title="맞교환 추천: 같은 성별·비슷한 부담점수 학생을 초록색으로 표시" onclick="startSwapRecommend(event, '${s.id}')">⇄</button>` : ''}
       <div class="dots" onclick="showDotPopover(event, '${s.id}', '${curSym}')">
         ${dotsHtml.join('')}
       </div>
     </div>
+    ${isRecSource ? `<span class="swaprec-tag src">🔵 바꿀 학생</span>` : (isRecTarget ? `<span class="swaprec-tag rec">🟢 추천</span>` : '')}
     ${chipsHtml.length ? `<div style="display:flex;gap:3px;flex-wrap:wrap;">${chipsHtml.join('')}</div>` : ''}
   `;
 
@@ -2790,6 +3006,8 @@ function createStudentBoardCard(s, curSym, isConflict){
 /* ══ 12. 맞바꾸기(스왑) 인터랙션 ══ */
 function handleCardTap(s, curSym){
   if(viewMode !== '4th') return;
+  if(Date.now() - lastAutoSwapAt < 300) return;
+  if(swapRecSource){ handleSwapRecCardClick(s.id); return; }
   if(!tapSwapSource){
     tapSwapSource = { fromClass: curSym, studentId: s.id, name: s.name, gender: s.gender };
     showToast(`🔄 [${s.name}] 선택됨! 맞바꿀 다른 학생 카드를 눌러주세요. (같은 카드 누르면 취소)`, 3500);

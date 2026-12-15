@@ -2270,6 +2270,7 @@ function runAutoAssign(notify = false){
 
   resolveJoinRules();
   optimizeConflicts();
+  balanceModelSpread();
 
   if(notify){
     renderBoard();
@@ -2305,15 +2306,20 @@ function distributeGroup(list, gender){
       const loadScore = curList.reduce((acc, s) => acc + calcStudentScore(s), 0);
       const aggCount = curList.filter(s => (s.agg || 0) >= 2).length;
       const modelCount = curList.filter(s => s.isModel).length;
+      const studentScore = calcStudentScore(student);
 
       // 동명이인 및 뒷이름(성씨 제외) 동일 학생 방지
       const hasSameName = curList.some(x => !x.isTrans && isSameNameConflict(student, x));
 
-      let cost = (gCount * 1000) + (loadScore * 3) + (sameOldCount * 600);
+      let cost = (gCount * 1000) + (sameOldCount * 600);
+      // 모범생(부담점수 0점)은 부담점수가 높은 반에 우선 배치해 그 반 분위기를 눌러 준다
+      // (모범생이면서 부담점수가 있는 드문 경우는 기존처럼 부담점수 낮은 반 우선 유지)
+      if(student.isModel && studentScore === 0) cost += (-loadScore * 2);
+      else cost += (loadScore * 3);
       if(hasSameName) cost += 200000; // 성씨 달라도 이름 같으면 절대 같은 반 배정 금지!
 
       if(student.agg >= 2 && aggCount > 0) cost += 300 * aggCount;
-      if(student.isModel) cost += 350 * modelCount;
+      if(student.isModel) cost += 800 * modelCount; // 모범생은 반별 1명 차이 이내로 균등 분산 (같은 3학년 반 600보다 우선)
 
       if(cost < bestScore){
         bestScore = cost;
@@ -2323,6 +2329,44 @@ function distributeGroup(list, gender){
 
     g4Data[bestSym].push(student);
   });
+}
+
+/* 모범생 반별 1명 차이 이내 보장: 배정·충돌 정리 후 반별 모범생 수가 2명 이상 벌어지면
+   같은 성별의 모범생 ↔ 일반 학생을 맞바꿔 균형을 맞춘다. (인원·성비는 그대로 유지) */
+function balanceModelSpread(){
+  for(let iter=0; iter<80; iter++){
+    const counts = G4_SYMBOLS.map(sym => ({ sym, n: g4Data[sym].filter(s => s.isModel && !s.isTrans).length }));
+    let maxDiff = 0;
+    counts.forEach(a => counts.forEach(b => { if(a.n - b.n > maxDiff) maxDiff = a.n - b.n; }));
+    if(maxDiff <= 1) break;
+
+    const pairs = [];
+    counts.forEach(a => counts.forEach(b => { if(a.n - b.n >= 2) pairs.push([a, b]); }));
+    pairs.sort((x, y) => (y[0].n - y[1].n) - (x[0].n - x[1].n));
+
+    let swapped = false;
+    for(const [from, to] of pairs){
+      // 내보낼 모범생은 부담점수 낮은 쪽부터, 받아올 일반 학생도 낮은 쪽부터 고름
+      // (쌍둥이 합반(joinWith) 짝은 떨어지면 안 되므로 교환 대상에서 제외)
+      const modelsOut = g4Data[from.sym].filter(s => s.isModel && !s.isTrans && (!s.joinWith || s.joinWith.length === 0))
+        .sort((a, b) => calcStudentScore(a) - calcStudentScore(b));
+      const candIn = g4Data[to.sym].filter(s => !s.isModel && !s.isTrans && (!s.joinWith || s.joinWith.length === 0))
+        .sort((a, b) => calcStudentScore(a) - calcStudentScore(b));
+      for(const m of modelsOut){
+        for(const c of candIn){
+          if(c.gender !== m.gender) continue;
+          if(canSwap(m, c, from.sym, to.sym)){
+            executeSwap(m, c, from.sym, to.sym);
+            swapped = true;
+            break;
+          }
+        }
+        if(swapped) break;
+      }
+      if(swapped) break;
+    }
+    if(!swapped) break;
+  }
 }
 
 function resolveJoinRules(){

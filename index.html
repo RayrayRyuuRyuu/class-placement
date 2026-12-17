@@ -1102,8 +1102,9 @@ let sbChannel = null;
 let cloudSyncInited = false;
 let cloudPollTimer = null;
 const pendingClassTimers = {};
-let pendingG4Timer = null;
+const pendingG4Timers = {};
 const lastLocalWriteAt = {};
+let hasPerClassG4Cloud = false;
 
 function setCloudBadge(state, text){
   const el = document.getElementById('cloudSyncBadge');
@@ -1157,6 +1158,7 @@ async function sbUpsertRow(roomKey, dataObj){
       body: JSON.stringify({ room_key: roomKey, data: dataObj })
     });
     if(res.ok){
+      lastLocalWriteAt[roomKey] = Date.now();
       setCloudBadge('live', '🟢 실시간 연동');
     } else {
       setCloudBadge('offline', '🔴 저장 오류');
@@ -1181,12 +1183,17 @@ function scheduleCloudSaveClass(cls){
   }, 400);
 }
 
-function scheduleCloudSaveG4(){
-  if(pendingG4Timer) clearTimeout(pendingG4Timer);
-  pendingG4Timer = setTimeout(() => {
-    pendingG4Timer = null;
-    sbUpsertRow('g4_board', { g4: g4Data, updatedAt: Date.now() });
-  }, 250);
+function scheduleCloudSaveG4(syms){
+  const targets = (Array.isArray(syms) && syms.length > 0) ? syms : G4_SYMBOLS;
+  targets.forEach(sym => {
+    if(!G4_SYMBOLS.includes(sym)) return;
+    if(pendingG4Timers[sym]) clearTimeout(pendingG4Timers[sym]);
+    pendingG4Timers[sym] = setTimeout(() => {
+      delete pendingG4Timers[sym];
+      const rk = 'g4_class_' + sym;
+      sbUpsertRow(rk, { list: g4Data[sym] || [], updatedAt: Date.now() });
+    }, 220);
+  });
 }
 
 function isTypingInCurrentClass(cls){
@@ -1205,6 +1212,7 @@ function applyCloudRow(row, silent = true){
   if(rk.startsWith('class_')){
     const c = parseInt(rk.replace('class_', ''), 10);
     if(!c || c < 1 || c > NUM_G3) return false;
+    if(pendingClassTimers[c]) return false;
     if(isTypingInCurrentClass(c)) return false;
 
     const remoteJson = JSON.stringify({ list: d.list || [], done: !!d.done });
@@ -1222,7 +1230,28 @@ function applyCloudRow(row, silent = true){
       updateSummaryBar();
     }
     return true;
+  } else if(rk.startsWith('g4_class_')){
+    const sym = rk.replace('g4_class_', '');
+    if(!G4_SYMBOLS.includes(sym)) return false;
+    hasPerClassG4Cloud = true;
+    if(pendingG4Timers[sym]) return false;
+
+    const remoteList = Array.isArray(d.list) ? d.list : [];
+    if(JSON.stringify(remoteList) === JSON.stringify(g4Data[sym] || [])) return false;
+
+    g4Data[sym] = remoteList;
+    autoSaveLocalOnly();
+    if(curStep === 2){
+      renderBoard();
+      updateSummaryBar();
+      if(!silent) showToast(`🔄 ${sym}반 배정 변경사항이 반영되었습니다.`, 1600);
+    }
+    return true;
   } else if(rk === 'g4_board' && d.g4){
+    if(hasPerClassG4Cloud) return false;
+    const anyPending = G4_SYMBOLS.some(s => !!pendingG4Timers[s]);
+    if(anyPending) return false;
+
     const remoteJson = JSON.stringify(d.g4);
     const localJson = JSON.stringify(g4Data);
     if(remoteJson === localJson) return false;
@@ -1252,6 +1281,9 @@ async function loadAllFromCloud(silent = true){
     const rows = await res.json();
     let changed = false;
     if(Array.isArray(rows)){
+      if(rows.some(r => r && r.room_key && r.room_key.startsWith('g4_class_'))){
+        hasPerClassG4Cloud = true;
+      }
       rows.forEach(r => {
         if(applyCloudRow(r, silent)) changed = true;
       });
@@ -1288,10 +1320,19 @@ function initCloudSync(){
                   autoSaveLocalOnly();
                   if(curStep === 1){ renderG3Tabs(); if(curClass === c) renderStudentList(); }
                 }
+              } else if(oldKey.startsWith('g4_class_')){
+                const sym = oldKey.replace('g4_class_', '');
+                if(G4_SYMBOLS.includes(sym)){
+                  g4Data[sym] = [];
+                  autoSaveLocalOnly();
+                  if(curStep === 2){ renderBoard(); updateSummaryBar(); }
+                }
               } else if(oldKey === 'g4_board'){
-                G4_SYMBOLS.forEach(s => g4Data[s] = []);
-                autoSaveLocalOnly();
-                if(curStep === 2){ renderBoard(); updateSummaryBar(); }
+                if(!hasPerClassG4Cloud){
+                  G4_SYMBOLS.forEach(s => g4Data[s] = []);
+                  autoSaveLocalOnly();
+                  if(curStep === 2){ renderBoard(); updateSummaryBar(); }
+                }
               }
             }
           } else if(payload.new){
@@ -1301,17 +1342,19 @@ function initCloudSync(){
         .subscribe((status) => {
           if(status === 'SUBSCRIBED'){
             setCloudBadge('live', '🟢 실시간 연동');
+          } else if(status === 'CHANNEL_ERROR' || status === 'TIMED_OUT'){
+            setCloudBadge('syncing', '🔄 재연결 중');
           }
         });
     }
   } catch(e){}
 
-  // 학교 Wi-Fi 등에서 WebSocket이 끊겨도 5초마다 자동 동기화
+  // 학교 Wi-Fi 등에서 WebSocket이 끊겨도 3초마다 자동 동기화
   cloudPollTimer = setInterval(() => {
     if(document.visibilityState === 'visible'){
       loadAllFromCloud(false);
     }
-  }, 5000);
+  }, 3000);
 }
 
 function confirmDeleteAllCloudData(){
@@ -1326,6 +1369,8 @@ function confirmDeleteAllCloudData(){
         });
         if(!res.ok) throw new Error('HTTP ' + res.status);
         lastLocalWriteAt['g4_board'] = Date.now();
+        G4_SYMBOLS.forEach(sym => { lastLocalWriteAt['g4_class_' + sym] = Date.now(); });
+        hasPerClassG4Cloud = false;
         for(let i=1; i<=NUM_G3; i++){
           lastLocalWriteAt['class_' + i] = Date.now();
           g3Data[i] = [];
@@ -2106,6 +2151,7 @@ function saveRuleModal(){
 
   closeRuleModal();
   renderStudentList();
+  if(s2.g3Class && s2.g3Class !== curClass) scheduleCloudSaveClass(s2.g3Class);
 }
 
 function removeRule(sId, tId, type){
@@ -2115,6 +2161,7 @@ function removeRule(sId, tId, type){
   if(s1 && s1[field]) s1[field] = s1[field].filter(x => x !== tId);
   if(s2 && s2[field]) s2[field] = s2[field].filter(x => x !== sId);
   renderStudentList();
+  if(s2 && s2.g3Class && s2.g3Class !== curClass) scheduleCloudSaveClass(s2.g3Class);
 }
 
 /* ══ 7. 메모 모달 ══ */
@@ -2625,7 +2672,7 @@ function confirmSwapRecommend(targetId){
   lastAutoSwapAt = Date.now();
   renderBoard();
   autoSaveLocalOnly();
-  scheduleCloudSaveG4();
+  scheduleCloudSaveG4([c1, c2]);
   showToast(`${src.name} ↔ ${tgt.name} 맞교환 완료`, 2600);
 }
 
@@ -3040,7 +3087,7 @@ function handleSwapStudents(src, dest){
 
   renderBoard();
   autoSaveLocalOnly();
-  scheduleCloudSaveG4();
+  scheduleCloudSaveG4([c1, c2]);
 
   const confs = getConflicts();
   const involvedConf = confs.find(c => c.s1.id === s1.id || c.s2.id === s1.id || c.s1.id === s2.id || c.s2.id === s2.id);

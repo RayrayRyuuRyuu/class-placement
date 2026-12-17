@@ -327,6 +327,38 @@ header {
 .modal-hdr h3 { margin: 0; font-size: 16px; font-weight: 800; }
 .modal-close { border: none; background: none; font-size: 18px; cursor: pointer; color: #94a3b8; }
 
+/* 분반/합반 상대 검색 UI */
+.rule-target-search {
+  width: 100%; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 9px;
+  font-size: 14px; color: #1e293b; background: #fff; outline: none; -webkit-appearance: none; appearance: none;
+}
+.rule-target-search:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.12); }
+.rule-target-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 2px 4px; font-size: 11.5px; font-weight: 700; color: var(--sub); min-height: 16px; }
+.rule-target-picked { color: #1d4ed8; text-align: right; }
+.rule-target-list {
+  border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 4px;
+  max-height: min(310px, 42vh); overflow-y: auto; -webkit-overflow-scrolling: touch;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.rule-target-item {
+  display: flex; align-items: center; gap: 7px; width: 100%; border: 1.5px solid transparent;
+  background: #f8fafc; border-radius: 8px; padding: 8px 10px; font-size: 13px; color: #1e293b;
+  text-align: left; cursor: pointer; font-family: inherit;
+}
+.rule-target-item:hover { background: #eff6ff; }
+.rule-target-item.selected { background: #eff6ff; border-color: #2563eb; }
+.rule-target-item .rt-cls { flex: 0 0 auto; font-size: 10.5px; font-weight: 800; padding: 2px 6px; border-radius: 5px; background: #e2e8f0; color: #475569; }
+.rule-target-item .rt-name { font-weight: 800; }
+.rule-target-item .rt-gender { font-size: 11px; font-weight: 700; color: var(--sub); }
+.rule-target-item .rt-right { margin-left: auto; display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+.rule-target-item .rt-badge { font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 999px; white-space: nowrap; }
+.rule-target-item .rt-badge.done { background: #fef3c7; color: #92400e; }
+.rule-target-item .rt-badge.other { background: #e0e7ff; color: #3730a3; }
+.rule-target-item .rt-check { display: none; font-size: 11px; font-weight: 900; color: #2563eb; white-space: nowrap; }
+.rule-target-item.selected .rt-check { display: inline; }
+.rule-target-empty { padding: 22px 12px; text-align: center; font-size: 12.5px; font-weight: 700; color: var(--sub); line-height: 1.6; }
+.rule-target-empty span { font-size: 11.5px; font-weight: 600; color: #94a3b8; }
+
 .popover {
   position: fixed; z-index: 300; background: #fff; border: 1px solid var(--line);
   border-radius: 12px; padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.12);
@@ -1005,8 +1037,16 @@ table.origin-table td.warn-high { background: #fef3c7; color: #b45309; font-weig
     </div>
     <p style="font-size:12px; color:var(--sub);" id="ruleModalSub"></p>
     <div style="margin-bottom:12px;">
-      <label style="font-size:12px; font-weight:800; display:block; margin-bottom:4px;">상대 학생 선택:</label>
-      <select id="ruleTargetSelect" style="width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px;"></select>
+      <label for="ruleTargetSearch" style="font-size:12px; font-weight:800; display:block; margin-bottom:4px;">상대 학생 선택:</label>
+      <input type="search" id="ruleTargetSearch" class="rule-target-search" autocomplete="off" inputmode="search" enterkeyhint="search"
+        placeholder="이름 또는 반 검색 (예: 김철수, 3반)"
+        oninput="renderRuleTargetList()" onkeydown="handleRuleTargetSearchKey(event)">
+      <div class="rule-target-meta">
+        <span id="ruleTargetCount"></span>
+        <span class="rule-target-picked" id="ruleTargetPicked"></span>
+      </div>
+      <div id="ruleTargetList" class="rule-target-list" role="listbox" aria-label="상대 학생 목록"></div>
+      <select id="ruleTargetSelect" style="display:none;"></select>
     </div>
     <div style="display:flex; justify-content:flex-end; gap:8px;">
       <button class="btn" onclick="closeRuleModal()">취소</button>
@@ -2209,31 +2249,152 @@ window.addEventListener('click', () => {
 /* ══ 6. 분반 / 합반 모달 ══ */
 let curRuleSId = null;
 let curRuleType = 'split';
+let ruleTargetCandidates = [];   // 모달을 연 시점의 상대 후보 학생 객체
+let ruleTargetSelectedId = '';
+
+function normalizeRuleSearch(str){
+  return String(str == null ? '' : str).toLowerCase().replace(/\s+/g, '');
+}
+
+function ruleTargetMatches(t, qRaw){
+  const q = normalizeRuleSearch(qRaw);
+  if(!q) return true;
+  const nameNorm = normalizeRuleSearch(t.name);
+  if(nameNorm.includes(q)) return true;
+  const tokens = String(qRaw == null ? '' : qRaw).trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const clsMatches = (tok) => {
+    const m = tok.match(/^(\d{1,2})반?$/);
+    return !!m && Number(m[1]) === Number(t.g3Class);
+  };
+  if(tokens.length > 1) return tokens.every(tok => nameNorm.includes(tok) || clsMatches(tok));
+  return clsMatches(q);
+}
+
+function ruleTargetBadgeHtml(t){
+  const sameField = curRuleType === 'split' ? 'splitWith' : 'joinWith';
+  const otherField = curRuleType === 'split' ? 'joinWith' : 'splitWith';
+  if((t[sameField] || []).includes(curRuleSId)){
+    return `<span class="rt-badge done">이미 ${curRuleType === 'split' ? '분반' : '합반'}</span>`;
+  }
+  if((t[otherField] || []).includes(curRuleSId)){
+    return `<span class="rt-badge other">${curRuleType === 'split' ? '합반' : '분반'} 있음</span>`;
+  }
+  return '';
+}
+
+function ruleTargetCandidateText(t){
+  return `${t.g3Class}반 ${t.name || '미정'}${t.gender ? ' (' + t.gender + ')' : ''}`;
+}
+
+function updateRuleTargetMeta(matchCount){
+  const countEl = document.getElementById('ruleTargetCount');
+  const pickedEl = document.getElementById('ruleTargetPicked');
+  const searchEl = document.getElementById('ruleTargetSearch');
+  const q = normalizeRuleSearch(searchEl ? searchEl.value : '');
+  if(countEl) countEl.textContent = q ? `검색 결과 ${matchCount}명` : `전체 ${matchCount}명`;
+  if(pickedEl){
+    const picked = ruleTargetCandidates.find(t => t.id === ruleTargetSelectedId);
+    pickedEl.textContent = picked ? `선택: ${ruleTargetCandidateText(picked)}` : '아직 선택 전';
+  }
+}
+
+function renderRuleTargetList(){
+  const listEl = document.getElementById('ruleTargetList');
+  if(!listEl) return;
+  const input = document.getElementById('ruleTargetSearch');
+  const qRaw = input ? input.value : '';
+  const matches = ruleTargetCandidates.filter(t => ruleTargetMatches(t, qRaw));
+  updateRuleTargetMeta(matches.length);
+  if(!matches.length){
+    listEl.innerHTML = `<div class="rule-target-empty">🔍 검색 결과가 없습니다.<br><span>이름 일부 또는 반 번호(예: 3반)로 다시 검색해 보세요.</span></div>`;
+    return;
+  }
+  listEl.innerHTML = matches.map(t => {
+    const on = t.id === ruleTargetSelectedId;
+    return `<button type="button" class="rule-target-item${on ? ' selected' : ''}" data-id="${esc(t.id)}" role="option" aria-selected="${on ? 'true' : 'false'}" onclick="selectRuleTarget(this.dataset.id)">
+      <span class="rt-cls">${t.g3Class}반</span>
+      <span class="rt-name">${esc(t.name)}</span>
+      <span class="rt-gender">${esc(t.gender || '')}</span>
+      <span class="rt-right">${ruleTargetBadgeHtml(t)}<span class="rt-check">✓ 선택</span></span>
+    </button>`;
+  }).join('');
+}
+
+function selectRuleTarget(id){
+  const sel = document.getElementById('ruleTargetSelect');
+  if(!sel || !ruleTargetCandidates.some(t => t.id === id)) return;
+  sel.value = id;
+  ruleTargetSelectedId = id;
+  document.querySelectorAll('#ruleTargetList .rule-target-item').forEach(el => {
+    const on = el.dataset.id === id;
+    el.classList.toggle('selected', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const picked = ruleTargetCandidates.find(t => t.id === id);
+  const pickedEl = document.getElementById('ruleTargetPicked');
+  if(pickedEl && picked) pickedEl.textContent = `선택: ${ruleTargetCandidateText(picked)}`;
+}
+
+function handleRuleTargetSearchKey(e){
+  if(e.key === 'Escape'){ closeRuleModal(); return; }
+  if(e.key === 'Enter'){
+    e.preventDefault();
+    const matches = ruleTargetCandidates.filter(t => ruleTargetMatches(t, e.currentTarget.value));
+    if(matches.length === 1) selectRuleTarget(matches[0].id);
+  }
+}
 
 function openRuleModal(sId, type){
   curRuleSId = sId;
   curRuleType = type;
   const s = findStudentById(sId);
+  if(!s) return;
   document.getElementById('ruleModalTitle').textContent = type === 'split' ? `✂️ [${s.name}] 학생의 분반(분리) 상대 지정` : `🤝 [${s.name}] 학생의 합반(동반) 상대 지정`;
   document.getElementById('ruleModalSub').textContent = type === 'split' ?
     '지정한 학생과는 신학년 배정 시 무조건 다른 반으로 분리되며, 드래그 교체 시에도 실시간 경고가 뜹니다.' :
     '지정한 학생과는 신학년 배정 시 무조건 같은 반으로 배정됩니다.';
 
-  const sel = document.getElementById('ruleTargetSelect');
-  sel.innerHTML = '<option value="">-- 학생을 선택하세요 --</option>';
-
+  // 후보: 이름이 있는 다른 학생 전원 (본인 제외)
+  ruleTargetCandidates = [];
   for(let c=1; c<=NUM_G3; c++){
-    g3Data[c].forEach(t => {
-      if(t.id !== sId){
-        const opt = document.createElement('option');
-        opt.value = t.id;
-        opt.textContent = `${c}반 - ${t.name} (${t.gender})`;
-        sel.appendChild(opt);
+    (g3Data[c] || []).forEach(t => {
+      if(t.id !== sId && t.name && t.name.trim()){
+        if(!t.g3Class) t.g3Class = c;
+        ruleTargetCandidates.push(t);
       }
     });
   }
 
+  // 기존 드롭다운은 숨김 상태로 값 동기화용 유지 (saveRuleModal 호환)
+  const sel = document.getElementById('ruleTargetSelect');
+  sel.innerHTML = '<option value="">-- 학생을 선택하세요 --</option>';
+  ruleTargetCandidates.forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t.id;
+    opt.textContent = `${t.g3Class}반 - ${t.name} (${t.gender})`;
+    sel.appendChild(opt);
+  });
+  sel.value = '';
+  ruleTargetSelectedId = '';
+
+  const searchEl = document.getElementById('ruleTargetSearch');
+  searchEl.value = '';
   document.getElementById('ruleModal').style.display = 'flex';
+  renderRuleTargetList();
+  const listEl = document.getElementById('ruleTargetList');
+  if(listEl) listEl.scrollTop = 0;
+
+  // PC에서는 검색창 자동 포커스, 모바일에서는 키보드가 갑자기 올라오지 않게 포커스하지 않음
+  const finePointer = !!(window.matchMedia && window.matchMedia('(pointer: fine)').matches);
+  if(finePointer && window.innerWidth >= 768){
+    setTimeout(() => {
+      if(document.getElementById('ruleModal').style.display !== 'none'){
+        try{ searchEl.focus(); }catch(e){}
+      }
+    }, 30);
+  } else {
+    try{ searchEl.blur(); }catch(e){}
+  }
 }
 
 function closeRuleModal(){
@@ -3247,8 +3408,8 @@ function showDotPopover(event, sId, cSym){
     <div class="popover-row"><span>모범아:</span> <b>${s.isModel ? '모범아' : '아님'}</b></div>
     <div class="popover-row"><span>학부모:</span> <b>${s.isParent ? '예민 (1점)' : '보통'}</b></div>
     <div class="popover-row" style="border-top:1px dashed #cbd5e1; margin-top:5px; padding-top:5px;"><span>지도 부담점수:</span> <b style="color:var(--pri); font-size:14px;">${calcStudentScore(s)}점</b></div>
-    ${(s.splitWith || []).length ? `<div style="margin-top:6px; color:#e11d48; font-weight:800;">✂️ 분반: ${s.splitWith.map(id => findStudentById(id)?.name).join(', ')}</div>` : ''}
-    ${(s.joinWith || []).length ? `<div style="margin-top:3px; color:#1d4ed8; font-weight:800;">🤝 합반: ${s.joinWith.map(id => findStudentById(id)?.name).join(', ')}</div>` : ''}
+    ${(s.splitWith || []).length ? `<div style="margin-top:6px; color:#e11d48; font-weight:800;">✂️ 분반: ${s.splitWith.map(id => (findStudentById(id) || {}).name || '').join(', ')}</div>` : ''}
+    ${(s.joinWith || []).length ? `<div style="margin-top:3px; color:#1d4ed8; font-weight:800;">🤝 합반: ${s.joinWith.map(id => (findStudentById(id) || {}).name || '').join(', ')}</div>` : ''}
     ${(s.memos || []).length ? `<div style="margin-top:3px; color:#b45309; font-weight:700;">📝 메모: ${s.memos.map(m => esc(m)).join(' / ')}</div>` : ''}
   `;
 

@@ -3652,6 +3652,102 @@ function studentHasEval(s){
 
 function cloneJson(v){ return JSON.parse(JSON.stringify(v)); }
 
+/* ── 동기화 전 '이 기기에 남아 있던 자료' 보관함 ────────────────────────
+   다른 기기의 자료가 서버에 먼저 올라가 있으면 로그인 직후 화면이 서버 자료로 바뀐다.
+   그때 이 기기에 있던 자료가 그대로 사라지지 않도록, 동기화 전 사본을 따로 보관한다. */
+const PRESYNC_KEY = 'class_placement_db_v1_presync';
+
+function countNamedInPayload(payload){
+  let n = 0;
+  if(payload && payload.g3Data){
+    for(let c=1; c<=NUM_G3; c++){
+      const list = payload.g3Data[c] || payload.g3Data[String(c)] || [];
+      if(Array.isArray(list)) n += list.filter(s => s && s.name && String(s.name).trim()).length;
+    }
+  }
+  return n;
+}
+
+function snapshotLocalBeforeSync(){
+  try {
+    const raw = localStorage.getItem('class_placement_db_v1');
+    if(!raw) return;
+    const parsed = JSON.parse(raw);
+    const n = countNamedInPayload(parsed);
+    if(n <= 0) return;
+    let prevCount = 0;
+    try {
+      const prevRaw = localStorage.getItem(PRESYNC_KEY);
+      if(prevRaw) prevCount = countNamedInPayload(JSON.parse(prevRaw).payload);
+    } catch(e){}
+    if(n < prevCount) return;   // 이미 더 많은 자료를 보관 중이면 그대로 둔다
+    localStorage.setItem(PRESYNC_KEY, JSON.stringify({ savedAtMs: Date.now(), students: n, payload: parsed }));
+  } catch(e){}
+}
+
+function getPreSyncSnapshot(){
+  try {
+    const raw = localStorage.getItem(PRESYNC_KEY);
+    if(!raw) return null;
+    const obj = JSON.parse(raw);
+    if(!obj || !obj.payload) return null;
+    const n = countNamedInPayload(obj.payload);
+    if(n <= 0) return null;
+    return { savedAtMs: Number(obj.savedAtMs) || 0, students: n, payload: obj.payload };
+  } catch(e){ return null; }
+}
+
+function buildAllBackupFromPayload(payload){
+  const g3 = {}, done = {}, g4 = {};
+  let total = 0, male = 0, female = 0, evaluated = 0, withStudents = 0;
+  for(let c=1; c<=NUM_G3; c++){
+    const src = (payload.g3Data && (payload.g3Data[c] || payload.g3Data[String(c)])) || [];
+    const list = (Array.isArray(src) ? src : [])
+      .filter(s => s && s.name && String(s.name).trim())
+      .map(s => cloneJson(s));
+    g3[c] = list;
+    if(list.length) withStudents++;
+    total += list.length;
+    const g = backupGenderCount(list);
+    male += g.male;
+    female += g.female;
+    evaluated += list.filter(studentHasEval).length;
+    done[c] = !!(payload.classDone && payload.classDone[c]);
+  }
+  G4_SYMBOLS.forEach(sym => {
+    const src = (payload.g4Data && payload.g4Data[sym]) || [];
+    g4[sym] = (Array.isArray(src) ? src : [])
+      .filter(s => s && s.name && String(s.name).trim())
+      .map(s => cloneJson(s));
+  });
+  const assigned = Object.keys(g4).reduce((a, k) => a + g4[k].length, 0);
+  return {
+    app: BK_APP, format: BK_FORMAT, version: BK_VERSION,
+    kind: 'all', classLabel: '이 기기에 남아 있던 자료',
+    savedAt: new Date().toISOString(), savedAtMs: Date.now(),
+    note: '이 기기(브라우저)에 남아 있던 동기화 전 사본입니다. 복원하려면 [📂 백업 불러오기]에서 이 파일을 고르세요.',
+    counts: { classes: NUM_G3, classesWithStudents: withStudents, students: total, male: male, female: female, evaluated: evaluated, trans: 0, ruleStudents: 0, assigned: assigned },
+    data: { g3Data: g3, classDone: done, g4Data: g4 }
+  };
+}
+
+function downloadPreSyncSnapshot(){
+  const snap = getPreSyncSnapshot();
+  if(!snap){
+    showToast('⚠️ 이 기기에 보관된 예전 자료가 없습니다.', 3000);
+    return;
+  }
+  const obj = buildAllBackupFromPayload(snap.payload);
+  if(obj.counts.students === 0){
+    showToast('⚠️ 보관된 자료에 학생이 없습니다.', 3000);
+    return;
+  }
+  const name = `반편성_기기자료_백업_${backupStamp()}.json`;
+  if(saveJsonDownload(name, obj)){
+    showToast(`💾 이 기기에 남아 있던 자료 ${obj.counts.students}명을 파일로 저장했습니다.\n${name}`, 4500);
+  }
+}
+
 function countAssignedNow(){
   let n = 0;
   G4_SYMBOLS.forEach(sym => {
@@ -3830,6 +3926,7 @@ function openBackupCenter(){
       <div class="bk-opt-desc">내려받아 둔 .json 파일을 골라 자료를 되살립니다. 반별 파일은 그 반만, 전체 파일은 현재 반만 또는 전체를 복원할 수 있습니다.</div>
       <button class="btn bk-wide" onclick="closeBackupCenter(); triggerBackupRestore()">파일 선택하기</button>
     </div>
+    ${snapshotRescueHtml()}
     <div class="bk-note">※ 복원은 확인 창을 거친 뒤에만 실행됩니다. 준비되면 화면 아래 단추로 진행하세요.</div>
   `;
   document.getElementById('backupCenterModal').style.display = 'flex';
@@ -3837,6 +3934,20 @@ function openBackupCenter(){
 
 function closeBackupCenter(){
   document.getElementById('backupCenterModal').style.display = 'none';
+}
+
+// 지금 화면 자료보다 많은 학생이 '동기화 전 보관본'에 남아 있을 때만 복구 안내를 보여준다.
+function snapshotRescueHtml(){
+  const snap = getPreSyncSnapshot();
+  if(!snap) return '';
+  const now = getAllStudents().length;
+  if(snap.students <= now) return '';
+  return `
+    <div class="bk-opt" style="border-color:#fcd34d; background:#fffbeb;">
+      <div class="bk-opt-title">🛟 이 기기에 남아 있던 자료</div>
+      <div class="bk-opt-desc">${esc(formatBackupTime(snap.savedAtMs))}에 이 기기에 저장돼 있던 <b>${snap.students}명</b> 자료가 보관돼 있습니다(지금 화면 ${now}명).<br>다른 기기 자료로 바뀌기 전의 사본이니, 필요하면 파일로 내려받아 복원하세요.</div>
+      <button class="btn bk-wide" onclick="closeBackupCenter(); downloadPreSyncSnapshot()" style="border-color:#f59e0b; color:#b45309; background:#fff; font-weight:800;">🛟 기기 자료 ${snap.students}명 내려받기</button>
+    </div>`;
 }
 
 function triggerBackupRestore(){
@@ -4268,6 +4379,7 @@ function showLoginGate(isSwitch){
 }
 
 function initAppAuth(){
+  snapshotLocalBeforeSync();   // 동기화로 화면이 바뀌기 전, 이 기기의 자료를 한 벌 보관
   loadSavedLocalData();
   renderGateClasses();
 

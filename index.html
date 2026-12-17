@@ -1870,8 +1870,8 @@ function createDoneRow(s, num){
   const score = calcStudentScore(s);
 
   const badges = [];
-  const baseVal = (s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 0;
-  if(baseVal > 0) badges.push(`<span class="done-badge base-num">${baseVal}</span>`);
+  const baseVal = getBaseLevel(s);
+  if(baseVal > 0) badges.push(`<span class="done-badge base-num" title="기본 단계(1~5단계 · 높을수록 우수·모범 / 부담점수와 무관)">${baseVal}단계</span>`);
   if(s.isModel) badges.push(`<span class="done-badge model">모범</span>`);
   if(s.life > 0) badges.push(`<span class="done-badge life">생활${s.life}</span>`);
   if(s.agg > 0) badges.push(`<span class="done-badge agg">공격${s.agg}</span>`);
@@ -1900,7 +1900,7 @@ function createDoneRow(s, num){
     <div class="st-right">
       ${(badges.length || score > 0) ? `<div class="pill-bar">
         ${badges.join('')}
-        ${score > 0 ? `<span class="done-score">${score}점</span>` : ''}
+        ${score > 0 ? `<span class="done-score" title="지도 부담점수(생활+공격+학습+특수3+학부모1)">부담 ${score}점</span>` : ''}
       </div>` : ''}
     </div>
   `;
@@ -1910,6 +1910,7 @@ function createDoneRow(s, num){
 function createInputRow(s, num){
   const row = document.createElement('div');
   const isFilled = s.name && s.name.trim().length > 0;
+  const baseVal = getBaseLevel(s);
   row.className = 'st-row' + (isFilled ? ' is-filled' : ' is-empty') + (s.isTrans ? ' is-trans' : '');
 
   const hasSplit = (s.splitWith && s.splitWith.length > 0);
@@ -1941,7 +1942,7 @@ function createInputRow(s, num){
     <div class="st-right">
       <!-- 위 줄: 특성 평가 버튼들 -->
       <div class="btn-row row-top">
-        <button class="pill base ${((s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 0) > 0 ? 'on' : ''}" onclick="openScorePopover(event, '${s.id}', 'baseScore', 5)">${(s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 0}</button>
+        <button class="pill base ${baseVal > 0 ? 'on' : ''}" onclick="openScorePopover(event, '${s.id}', 'baseScore', 5)" title="기본 단계(1~5단계 · 높을수록 우수·모범 / 부담점수와 무관)">${baseVal > 0 ? baseVal + '단계' : '기본'}</button>
         <button class="pill model ${s.isModel ? 'on' : ''}" onclick="toggleFlag('${s.id}', 'isModel')">모범</button>
         <button class="pill life ${s.life > 0 ? 'on' : ''}" onclick="openScorePopover(event, '${s.id}', 'life', 3)">생활${s.life || 0}</button>
         <button class="pill agg ${s.agg > 0 ? 'on' : ''}" onclick="openScorePopover(event, '${s.id}', 'agg', 3)">공격${s.agg || 0}</button>
@@ -1979,9 +1980,20 @@ function handleNameInput(id, val, inputEl){
   }
 }
 
+/* 1~5단계(baseScore)는 '5단계가 우수·모범'을 뜻하는 등급이다. 지도 부담점수와는 별개. */
+function getBaseLevel(s){
+  if(!s) return 0;
+  const v = (s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 0;
+  if(isNaN(v)) return 0;
+  return Math.max(0, Math.min(5, Math.round(v)));
+}
+
 function calcStudentScore(s){
+  if(!s) return 0;
   if(s.isTrans) return 0;
-  let pts = (s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 0;
+  // 부담점수 = 생활 + 공격 + 학습 + 특수(3) + 학부모(1)
+  // 기본 단계(baseScore 1~5)는 부담점수에 포함하지 않는다.
+  let pts = 0;
   pts += (s.life || 0);
   pts += (s.agg || 0);
   pts += (s.study || 0);
@@ -2005,7 +2017,7 @@ function openScorePopover(e, sId, key, maxVal){
   activeScoreKey = key;
   if(!activeScoreStudent) return;
 
-  const keyLabels = { baseScore: '점수', life: '생활부진', agg: '공격성', study: '학습부진' };
+  const keyLabels = { baseScore: '기본 단계(1~5)', life: '생활부진', agg: '공격성', study: '학습부진' };
   const pop = document.getElementById('scorePopover');
   const curVal = key === 'baseScore'
     ? ((activeScoreStudent.baseScore !== undefined && activeScoreStudent.baseScore !== null) ? Number(activeScoreStudent.baseScore) : 0)
@@ -2016,12 +2028,13 @@ function openScorePopover(e, sId, key, maxVal){
     for(let v = 0; v <= 5; v++){
       const isSel = (v === curVal);
       optsHtml += `
-        <button class="pop-opt ${isSel ? 'selected' : ''}" onclick="selectScoreValue(${v})" title="${v === 0 ? '특이사항 없음' : '기본점수 ' + v + '점'}">
+        <button class="pop-opt ${isSel ? 'selected' : ''}" onclick="selectScoreValue(${v})" title="${v === 0 ? '미입력 (부담점수 0점)' : '기본 ' + v + '단계 · ' + (v >= 4 ? '우수·모범' : '보통')}">
           <span style="font-size:14px; font-weight:800;">${v}</span>
         </button>
       `;
     }
-    optsHtml = `<div class="pop-num-grid">${optsHtml}</div>`;
+    optsHtml = `<div class="pop-num-grid">${optsHtml}</div>
+      <div style="font-size:10.5px; color:#64748b; font-weight:700; line-height:1.4; margin-top:8px;">※ 단계가 높을수록 <b>우수·모범</b> 학생입니다.<br>지도 부담점수와는 별개로 계산됩니다.</div>`;
   } else {
     for(let v = 0; v <= maxVal; v++){
       const isSel = (v === curVal);
@@ -2044,14 +2057,14 @@ function openScorePopover(e, sId, key, maxVal){
 
   const rect = e.currentTarget.getBoundingClientRect();
   pop.style.display = 'flex';
-  const popW = key === 'baseScore' ? 150 : 160;
+  const popW = key === 'baseScore' ? 186 : 160;
   pop.style.minWidth = popW + 'px';
   let left = rect.left;
   if(left + popW > window.innerWidth - 10) left = window.innerWidth - popW - 10;
   if(left < 10) left = 10;
 
   let top = rect.bottom + 4;
-  const estH = key === 'baseScore' ? 170 : 180;
+  const estH = key === 'baseScore' ? 205 : 180;
   if(top + estH > window.innerHeight) top = Math.max(10, rect.top - estH);
 
   pop.style.left = left + 'px';
@@ -2482,7 +2495,10 @@ function distributeGroup(list, gender){
     if(a.isSpec !== b.isSpec) return a.isSpec ? -1 : 1;
     if(a.agg !== b.agg) return b.agg - a.agg;
     if(a.isModel !== b.isModel) return a.isModel ? -1 : 1;
-    return calcStudentScore(b) - calcStudentScore(a);
+    const diff = calcStudentScore(b) - calcStudentScore(a);
+    if(diff !== 0) return diff;
+    // 부담점수가 같으면 기본 단계가 높은(우수한) 학생부터 먼저 배치해 단계별로 골고루 섞이게 한다
+    return getBaseLevel(b) - getBaseLevel(a);
   });
 
   sorted.forEach(student => {
@@ -2504,6 +2520,10 @@ function distributeGroup(list, gender){
       const aggCount = curList.filter(s => (s.agg || 0) >= 2).length;
       const modelCount = curList.filter(s => s.isModel).length;
       const studentScore = calcStudentScore(student);
+      const baseVal = getBaseLevel(student);
+      // 같은 기본 단계(1~5) 학생이 한 반에 몰리지 않게, 그리고 반별 단계 합계도 비슷해지게
+      const sameBaseCount = baseVal > 0 ? curList.filter(x => !x.isTrans && getBaseLevel(x) === baseVal).length : 0;
+      const baseSum = curList.reduce((acc, x) => acc + (x.isTrans ? 0 : getBaseLevel(x)), 0);
 
       // 동명이인 및 뒷이름(성씨 제외) 동일 학생 방지
       const hasSameName = curList.some(x => !x.isTrans && isSameNameConflict(student, x));
@@ -2514,6 +2534,12 @@ function distributeGroup(list, gender){
       if(student.isModel && studentScore === 0) cost += (-loadScore * 2);
       else cost += (loadScore * 3);
       if(hasSameName) cost += 200000; // 성씨 달라도 이름 같으면 절대 같은 반 배정 금지!
+
+      // 기본 단계(1~5) 균등 분산: 같은 단계가 몰린 반은 피하고, 단계 합계가 적은 반을 우선
+      if(baseVal > 0){
+        cost += 260 * sameBaseCount;
+        cost += 8 * baseSum;
+      }
 
       if(student.agg >= 2 && aggCount > 0) cost += 300 * aggCount;
       if(student.isModel) cost += 800 * modelCount; // 모범생은 반별 1명 차이 이내로 균등 분산 (같은 3학년 반 600보다 우선)
@@ -2788,7 +2814,7 @@ function renderSwapRecBanner(){
   const cnt = swapRecSet.size;
   const nearCnt = swapRecNearSet.size;
   el.innerHTML = `
-    <span class="sb-main">⇄ 맞교환 대상 선택: 3-${src.g3Class} ${esc(src.name)} (${src.gender} · ${calcStudentScore(src)}점)</span>
+    <span class="sb-main">⇄ 맞교환 대상 선택: 3-${src.g3Class} ${esc(src.name)} (${src.gender} · 부담 ${calcStudentScore(src)}점)</span>
     <span class="sb-hint">초록색 추천 학생을 누르면 바로 자리가 바뀌어요</span>
     <span class="sb-count">${cur}반 · 추천 ${cnt}명${nearCnt ? ` (모범 여부 다른 후보 ${nearCnt}명)` : ''}</span>
     <button type="button" class="sb-cancel" onclick="cancelSwapRecommend()">취소</button>
@@ -3125,9 +3151,9 @@ function createStudentBoardCard(s, curSym, isConflict){
     if(t) chipsHtml.push(`<span style="background:#dbeafe;color:#1d4ed8;font-size:9.5px;padding:1px 3px;border-radius:3px;font-weight:700;">🤝${t.name}</span>`);
   });
 
-  const baseVal = (s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 0;
+  const baseVal = getBaseLevel(s);
   const baseBadge = baseVal > 0
-    ? `<span style="font-size:10px;font-weight:800;padding:0 4px;border-radius:4px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">${baseVal}</span>`
+    ? `<span title="기본 단계(높을수록 우수·모범)" style="font-size:10px;font-weight:800;padding:0 4px;border-radius:4px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">${baseVal}단계</span>`
     : '';
 
   card.innerHTML = `
@@ -3208,18 +3234,19 @@ function showDotPopover(event, sId, cSym){
   event.stopPropagation();
   const s = findStudentById(sId);
   if(!s) return;
+  const baseVal = getBaseLevel(s);
 
   const pop = document.getElementById('dotPopover');
   pop.innerHTML = `
     <h4>[3-${s.g3Class}반] ${esc(s.name)} (${s.gender})</h4>
-    <div class="popover-row"><span>기본 점수:</span> <b>${(s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 0}</b></div>
+    <div class="popover-row"><span>기본 단계:</span> <b>${baseVal > 0 ? baseVal + '단계 (높을수록 우수·모범)' : '미입력'}</b></div>
     <div class="popover-row"><span>생활부진:</span> <b>${s.life ? s.life + '단계' : '0'}</b></div>
     <div class="popover-row"><span>공격성:</span> <b>${s.agg ? s.agg + '단계' : '0'}</b></div>
     <div class="popover-row"><span>학습부진:</span> <b>${s.study ? s.study + '단계' : '0'}</b></div>
     <div class="popover-row"><span>특수통합:</span> <b>${s.isSpec ? '대상 (3점)' : '아님'}</b></div>
     <div class="popover-row"><span>모범아:</span> <b>${s.isModel ? '모범아' : '아님'}</b></div>
-    <div class="popover-row"><span>학부모:</span> <b>${s.isParent ? '예민' : '보통'}</b></div>
-    <div class="popover-row"><span>종합 부담점수:</span> <b style="color:var(--pri); font-size:14px;">${calcStudentScore(s).toFixed(1)}점</b></div>
+    <div class="popover-row"><span>학부모:</span> <b>${s.isParent ? '예민 (1점)' : '보통'}</b></div>
+    <div class="popover-row" style="border-top:1px dashed #cbd5e1; margin-top:5px; padding-top:5px;"><span>지도 부담점수:</span> <b style="color:var(--pri); font-size:14px;">${calcStudentScore(s)}점</b></div>
     ${(s.splitWith || []).length ? `<div style="margin-top:6px; color:#e11d48; font-weight:800;">✂️ 분반: ${s.splitWith.map(id => findStudentById(id)?.name).join(', ')}</div>` : ''}
     ${(s.joinWith || []).length ? `<div style="margin-top:3px; color:#1d4ed8; font-weight:800;">🤝 합반: ${s.joinWith.map(id => findStudentById(id)?.name).join(', ')}</div>` : ''}
     ${(s.memos || []).length ? `<div style="margin-top:3px; color:#b45309; font-weight:700;">📝 메모: ${s.memos.map(m => esc(m)).join(' / ')}</div>` : ''}
@@ -3306,8 +3333,8 @@ async function downloadExcel(){
       else if((s.joinWith || []).length) remark = '쌍생아/합반';
 
       let note = '';
-      const baseVal = (s.baseScore !== undefined && s.baseScore !== null) ? Number(s.baseScore) : 0;
-      if(baseVal > 0) note += `${baseVal} `;
+      const baseVal = getBaseLevel(s);
+      if(baseVal > 0) note += `${baseVal}단계 `;
       if(s.agg > 0) note += `공격${s.agg} `;
       if(s.life > 0) note += `생활${s.life} `;
       if(s.isModel) note += `모범 `;

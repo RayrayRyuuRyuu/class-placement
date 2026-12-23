@@ -1,0 +1,1183 @@
+/* ══ 10. 자동 반배정 알고리즘 ══ */
+function startAssignmentFlow(){
+  const all = getAllStudents();
+  if(all.length === 0){
+    showToast('입력된 학생이 없습니다. 이름을 먼저 입력하거나 샘플 데이터를 채워주세요!');
+    return;
+  }
+  runAutoAssign();
+  goStep(2);
+  showToast(`총 ${all.length}명 반편성이 완료되었습니다!`);
+}
+
+function getAllStudents(){
+  const list = [];
+  for(let c=1; c<=NUM_G3; c++){
+    (g3Data[c] || []).forEach(s => {
+      if(s.name && s.name.trim().length > 0){
+        list.push(s);
+      }
+    });
+  }
+  return list;
+}
+
+
+function confirmAndRunAutoAssign(){
+  swapRecSource = null;
+  const all = getAllStudents();
+  if(all.length === 0){
+    showToast('입력된 학생이 없습니다. [1. 현재]에서 이름을 먼저 입력해 주세요!');
+    return;
+  }
+  const hasExisting = G4_SYMBOLS.some(sym => (g4Data[sym] || []).length > 0);
+  if(hasExisting){
+    showConfirm('기존에 배정되거나 수동으로 조정한 내역이 초기화되고<br>최적화 배정을 새로 실행합니다. 진행할까요?', () => {
+      runAutoAssign(true);
+    });
+  } else {
+    runAutoAssign(true);
+  }
+}
+
+function runAutoAssign(notify = false){
+  G4_SYMBOLS.forEach(s => g4Data[s] = []);
+  const all = getAllStudents();
+
+  const activeStudents = all.filter(s => !s.isTrans);
+  const transStudents = all.filter(s => s.isTrans);
+
+  const activeM = activeStudents.filter(s => s.gender === '남');
+  const activeF = activeStudents.filter(s => s.gender === '여');
+
+  distributeGroup(activeM, '남');
+  distributeGroup(activeF, '여');
+
+  // 전출예정자 분산
+  transStudents.forEach((ts, idx) => {
+    const sym = G4_SYMBOLS[idx % NUM_G4];
+    g4Data[sym].push(ts);
+  });
+
+  resolveJoinRules();
+  optimizeConflicts();
+  balanceModelSpread();
+
+  if(notify){
+    renderBoard();
+    showToast('반편성 최적화 재배정이 완료되었습니다!');
+  }
+  autoSaveLocalOnly();
+  scheduleCloudSaveG4();
+}
+
+function distributeGroup(list, gender){
+  const sorted = list.slice().sort((a, b) => {
+    if(a.isSpec !== b.isSpec) return a.isSpec ? -1 : 1;
+    if(a.agg !== b.agg) return b.agg - a.agg;
+    if(a.isModel !== b.isModel) return a.isModel ? -1 : 1;
+    const diff = calcStudentScore(b) - calcStudentScore(a);
+    if(diff !== 0) return diff;
+    // 부담점수가 같으면 기본 단계가 높은(우수한) 학생부터 먼저 배치해 단계별로 골고루 섞이게 한다
+    return getBaseLevel(b) - getBaseLevel(a);
+  });
+
+  sorted.forEach(student => {
+    // 1. 해당 이전 반 & 해당 성별 학생이 아직 0명인 반 우선 탐색 (남1·여1 완벽 보장)
+    const zeroClasses = G4_SYMBOLS.filter(sym => {
+      return g4Data[sym].filter(s => s.g3Class === student.g3Class && s.gender === gender && !s.isTrans).length === 0;
+    });
+
+    const candidateClasses = zeroClasses.length > 0 ? zeroClasses : G4_SYMBOLS;
+
+    let bestSym = candidateClasses[0];
+    let bestScore = Infinity;
+
+    candidateClasses.forEach(sym => {
+      const curList = g4Data[sym];
+      const gCount = curList.filter(s => s.gender === gender && !s.isTrans).length;
+      const sameOldCount = curList.filter(s => s.g3Class === student.g3Class && !s.isTrans).length;
+      const loadScore = curList.reduce((acc, s) => acc + calcStudentScore(s), 0);
+      const aggCount = curList.filter(s => (s.agg || 0) >= 2).length;
+      const modelCount = curList.filter(s => s.isModel).length;
+      const studentScore = calcStudentScore(student);
+      const baseVal = getBaseLevel(student);
+      // 같은 기본 단계(1~5) 학생이 한 반에 몰리지 않게, 그리고 반별 단계 합계도 비슷해지게
+      const sameBaseCount = baseVal > 0 ? curList.filter(x => !x.isTrans && getBaseLevel(x) === baseVal).length : 0;
+      const baseSum = curList.reduce((acc, x) => acc + (x.isTrans ? 0 : getBaseLevel(x)), 0);
+
+      // 동명이인 및 뒷이름(성씨 제외) 동일 학생 방지
+      const hasSameName = curList.some(x => !x.isTrans && isSameNameConflict(student, x));
+
+      let cost = (gCount * 1000) + (sameOldCount * 600);
+      // 모범생(부담점수 0점)은 부담점수가 높은 반에 우선 배치해 그 반 분위기를 눌러 준다
+      // (모범생이면서 부담점수가 있는 드문 경우는 기존처럼 부담점수 낮은 반 우선 유지)
+      if(student.isModel && studentScore === 0) cost += (-loadScore * 2);
+      else cost += (loadScore * 3);
+      if(hasSameName) cost += 200000; // 성씨 달라도 이름 같으면 절대 같은 반 배정 금지!
+
+      // 기본 단계(1~5) 균등 분산: 같은 단계가 몰린 반은 피하고, 단계 합계가 적은 반을 우선
+      if(baseVal > 0){
+        cost += 260 * sameBaseCount;
+        cost += 8 * baseSum;
+      }
+
+      if(student.agg >= 2 && aggCount > 0) cost += 300 * aggCount;
+      if(student.isModel) cost += 800 * modelCount; // 모범생은 반별 1명 차이 이내로 균등 분산 (같은 3학년 반 600보다 우선)
+
+      if(cost < bestScore){
+        bestScore = cost;
+        bestSym = sym;
+      }
+    });
+
+    g4Data[bestSym].push(student);
+  });
+}
+
+/* 모범생 반별 1명 차이 이내 보장: 배정·충돌 정리 후 반별 모범생 수가 2명 이상 벌어지면
+   같은 성별의 모범생 ↔ 일반 학생을 맞바꿔 균형을 맞춘다. (인원·성비는 그대로 유지) */
+function balanceModelSpread(){
+  for(let iter=0; iter<80; iter++){
+    const counts = G4_SYMBOLS.map(sym => ({ sym, n: g4Data[sym].filter(s => s.isModel && !s.isTrans).length }));
+    let maxDiff = 0;
+    counts.forEach(a => counts.forEach(b => { if(a.n - b.n > maxDiff) maxDiff = a.n - b.n; }));
+    if(maxDiff <= 1) break;
+
+    const pairs = [];
+    counts.forEach(a => counts.forEach(b => { if(a.n - b.n >= 2) pairs.push([a, b]); }));
+    pairs.sort((x, y) => (y[0].n - y[1].n) - (x[0].n - x[1].n));
+
+    let swapped = false;
+    for(const [from, to] of pairs){
+      // 내보낼 모범생은 부담점수 낮은 쪽부터, 받아올 일반 학생도 낮은 쪽부터 고름
+      // (쌍둥이 합반(joinWith) 짝은 떨어지면 안 되므로 교환 대상에서 제외)
+      const modelsOut = g4Data[from.sym].filter(s => s.isModel && !s.isTrans && (!s.joinWith || s.joinWith.length === 0))
+        .sort((a, b) => calcStudentScore(a) - calcStudentScore(b));
+      const candIn = g4Data[to.sym].filter(s => !s.isModel && !s.isTrans && (!s.joinWith || s.joinWith.length === 0))
+        .sort((a, b) => calcStudentScore(a) - calcStudentScore(b));
+      for(const m of modelsOut){
+        for(const c of candIn){
+          if(c.gender !== m.gender) continue;
+          if(canSwap(m, c, from.sym, to.sym)){
+            executeSwap(m, c, from.sym, to.sym);
+            swapped = true;
+            break;
+          }
+        }
+        if(swapped) break;
+      }
+      if(swapped) break;
+    }
+    if(!swapped) break;
+  }
+}
+
+function resolveJoinRules(){
+  G4_SYMBOLS.forEach(sym => {
+    g4Data[sym].forEach(s => {
+      (s.joinWith || []).forEach(partnerId => {
+        const pClass = findG4ClassOf(partnerId);
+        if(pClass && pClass !== sym){
+          const partner = findStudentById(partnerId);
+          if(!partner) return;
+          // sym에서 같은 성별의 교환 후보 탐색
+          const cand = g4Data[sym].find(x => x.gender === partner.gender && !x.isTrans && x.id !== partner.id && x.id !== s.id && (!x.joinWith || x.joinWith.length === 0));
+          if(cand && canSwap(partner, cand, pClass, sym)){
+            executeSwap(partner, cand, pClass, sym);
+          } else {
+            g4Data[pClass] = g4Data[pClass].filter(x => x.id !== partnerId);
+            g4Data[sym].push(partner);
+          }
+        }
+      });
+    });
+  });
+}
+
+function optimizeConflicts(){
+  for(let iter=0; iter<50; iter++){
+    let conflicts = getConflicts();
+    if(conflicts.length === 0) break;
+    const conf = conflicts[0];
+    const c1 = conf.c1;
+    const s1 = conf.s1;
+    let swapped = false;
+
+    for(const sym of G4_SYMBOLS){
+      if(sym === c1) continue;
+      for(const cand of g4Data[sym]){
+        if(cand.gender === s1.gender && !cand.isTrans && !s1.isTrans){
+          if(canSwap(s1, cand, c1, sym)){
+            executeSwap(s1, cand, c1, sym);
+            swapped = true;
+            break;
+          }
+        }
+      }
+      if(swapped) break;
+    }
+  }
+}
+
+const DOUBLE_SURNAMES = ['남궁','황보','제갈','사공','선우','서문','독고','동방','어금','망절'];
+function getGivenName(fullName){
+  const n = (fullName || '').trim();
+  if(n.length <= 1) return n;
+  if(n.length >= 3 && DOUBLE_SURNAMES.some(s => n.startsWith(s))) return n.slice(2);
+  return n.slice(1);
+}
+function isSameNameConflict(a, b){
+  if(!a.name || !b.name) return false;
+  if(a.name === b.name) return true;
+  const gA = getGivenName(a.name);
+  const gB = getGivenName(b.name);
+  return gA.length >= 1 && gA === gB;
+}
+
+function canSwap(s1, s2, c1, c2){
+  const has1 = g4Data[c2].some(other => other.id !== s2.id && ((s1.splitWith || []).includes(other.id) || isSameNameConflict(s1, other)));
+  const has2 = g4Data[c1].some(other => other.id !== s1.id && ((s2.splitWith || []).includes(other.id) || isSameNameConflict(s2, other)));
+  if(has1 || has2) return false;
+
+  // 원적 성별 균형 엄격 유지: 남0 또는 여0이 생기지 않도록 보호
+  if(s1.g3Class !== s2.g3Class){
+    const c1Remain = g4Data[c1].filter(x => x.g3Class === s1.g3Class && x.gender === s1.gender && x.id !== s1.id && !x.isTrans).length;
+    if(c1Remain === 0) return false;
+
+    const c2Remain = g4Data[c2].filter(x => x.g3Class === s2.g3Class && x.gender === s2.gender && x.id !== s2.id && !x.isTrans).length;
+    if(c2Remain === 0) return false;
+
+    const c2New = g4Data[c2].filter(x => x.g3Class === s1.g3Class && x.gender === s1.gender && x.id !== s2.id && !x.isTrans).length + 1;
+    if(c2New > 2) return false;
+
+    const c1New = g4Data[c1].filter(x => x.g3Class === s2.g3Class && x.gender === s2.gender && x.id !== s1.id && !x.isTrans).length + 1;
+    if(c1New > 2) return false;
+  }
+
+  return true;
+}
+
+function executeSwap(s1, s2, c1, c2){
+  g4Data[c1] = g4Data[c1].filter(x => x.id !== s1.id);
+  g4Data[c2] = g4Data[c2].filter(x => x.id !== s2.id);
+  g4Data[c1].push(s2);
+  g4Data[c2].push(s1);
+}
+
+/* ══ 12-b. 맞교환 추천 모드 (⇄) ══ */
+let swapRecSource = null;          // '바꿀 학생' id (null이면 모드 꺼짐)
+let swapRecSet = new Set();        // 초록색 추천 학생 id
+let swapRecNearSet = new Set();    // 맞교환은 가능하지만 모범 여부가 다른 근접 후보
+let lastAutoSwapAt = 0;            // 모바일 터치 직후 click 중복 처리 방지
+
+// 한 학생이 다른 반 학생과 맞교환해도 되는지 (성별·점수·규칙)
+function isSwapRecCandidate(src, cand, c1, c2){
+  if(!src || !cand) return false;
+  if(src.id === cand.id) return false;
+  if(src.isTrans || cand.isTrans) return false;
+  if((src.joinWith || []).length || (cand.joinWith || []).length) return false;
+  if(cand.gender !== src.gender) return false;
+  if(Math.abs(calcStudentScore(src) - calcStudentScore(cand)) > 1) return false;
+  if(!c1 || !c2 || c1 === c2) return false;
+  return canSwap(src, cand, c1, c2);
+}
+
+// {green: 바로 바꿀 수 있는 초록 추천, near: 모범 여부만 다른 후보}
+function getSwapRecommendations(src){
+  const green = [], near = [];
+  if(!src) return { green, near };
+  const c1 = findG4ClassOf(src.id);
+  if(!c1) return { green, near };
+  const passed = [];
+  G4_SYMBOLS.forEach(sym => {
+    if(sym === c1) return;
+    (g4Data[sym] || []).forEach(cand => {
+      if(isSwapRecCandidate(src, cand, c1, sym)) passed.push(cand);
+    });
+  });
+  // 모범생은 모범생끼리(같은 isModel 여부) 우선, 그런 후보가 없으면 점수·성별 기준으로 추천
+  const sameModel = passed.filter(c => !!c.isModel === !!src.isModel);
+  if(sameModel.length){
+    sameModel.forEach(c => green.push(c));
+    passed.filter(c => !!c.isModel !== !!src.isModel).forEach(c => near.push(c));
+  } else {
+    passed.forEach(c => green.push(c));
+  }
+  green.sort((a, b) => Math.abs(calcStudentScore(src) - calcStudentScore(a)) - Math.abs(calcStudentScore(src) - calcStudentScore(b)) || a.name.localeCompare(b.name, 'ko'));
+  return { green, near };
+}
+
+function refreshSwapRecState(){
+  swapRecSet = new Set();
+  swapRecNearSet = new Set();
+  if(!swapRecSource) return;
+  const src = findStudentById(swapRecSource);
+  if(!src){ swapRecSource = null; return; }
+  const rec = getSwapRecommendations(src);
+  rec.green.forEach(c => swapRecSet.add(c.id));
+  rec.near.forEach(c => swapRecNearSet.add(c.id));
+}
+
+function startSwapRecommend(ev, sId){
+  if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+  const s = findStudentById(sId);
+  if(!s) return;
+  if(s.isTrans){ showToast('✈️ 전학 예정 학생은 맞교환 대상이 될 수 없어요.', 2400); return; }
+  if((s.joinWith || []).length){ showToast('🤝 쌍둥이 합반 학생은 짝과 함께 움직여야 해서 추천 맞교환에서 빼두었어요.', 2800); return; }
+  if(curStep !== 2 || viewMode !== '4th'){ showToast('2. 반배정 보드에서만 맞교환 추천을 쓸 수 있어요.', 2400); return; }
+  const pop = document.getElementById('dotPopover');
+  if(pop) pop.style.display = 'none';
+  tapSwapSource = null;
+  swapRecSource = (swapRecSource === sId) ? null : sId;
+  // 추천 대상은 다른 반에 있으므로 10개 반 나란히 보기로 전환
+  if(swapRecSource && viewLayout !== 'all'){
+    viewLayout = 'all';
+    viewMode = '4th';
+    document.getElementById('btnLayoutAll').style.background = '#e2e8f0';
+    document.getElementById('btnLayoutSingle').style.background = '#fff';
+    document.getElementById('btnView3rd').style.background = '#fff';
+    document.getElementById('g4SingleTabs').style.display = 'none';
+  }
+  renderBoard();
+  if(swapRecSource && swapRecSet.size === 0){
+    showToast(`[${s.name}] 조건에 맞는 추천 학생이 없어요. (같은 성별 · 부담점수 차 1점 이내 · 충돌 없음)`, 3600);
+  }
+}
+
+function cancelSwapRecommend(){
+  swapRecSource = null;
+  renderBoard();
+}
+
+function handleSwapRecCardClick(sId){
+  const src = swapRecSource ? findStudentById(swapRecSource) : null;
+  if(!src) return;
+  if(sId === src.id){ swapRecSource = null; renderBoard(); return; }
+  if(!swapRecSet.has(sId)){
+    showToast('초록색으로 표시된 추천 학생을 누르면 바로 자리가 바뀝니다.', 1900);
+    return;
+  }
+  confirmSwapRecommend(sId);
+}
+
+function confirmSwapRecommend(targetId){
+  const src = swapRecSource ? findStudentById(swapRecSource) : null;
+  const tgt = findStudentById(targetId);
+  if(!src || !tgt) return;
+  const c1 = findG4ClassOf(src.id);
+  const c2 = findG4ClassOf(tgt.id);
+  if(!c1 || !c2 || c1 === c2) return;
+  if(!isSwapRecCandidate(src, tgt, c1, c2)){
+    showToast('이 두 학생은 지금 맞바꿀 수 없어요. (분반·동명이인 규칙)', 2600);
+    renderBoard();
+    return;
+  }
+  executeSwap(src, tgt, c1, c2);
+  swapRecSource = null;
+  lastAutoSwapAt = Date.now();
+  renderBoard();
+  autoSaveLocalOnly();
+  scheduleCloudSaveG4([c1, c2]);
+  showToast(`${src.name} ↔ ${tgt.name} 맞교환 완료`, 2600);
+}
+
+function renderSwapRecBanner(){
+  const el = document.getElementById('swapRecBanner');
+  if(!el) return;
+  const src = swapRecSource ? findStudentById(swapRecSource) : null;
+  if(!src){
+    el.className = '';
+    el.innerHTML = '';
+    return;
+  }
+  const cur = findG4ClassOf(src.id) || '';
+  const cnt = swapRecSet.size;
+  const nearCnt = swapRecNearSet.size;
+  el.innerHTML = `
+    <span class="sb-main">⇄ 맞교환 대상 선택: 3-${src.g3Class} ${esc(src.name)} (${src.gender} · 부담 ${calcStudentScore(src)}점)</span>
+    <span class="sb-hint">초록색 추천 학생을 누르면 바로 자리가 바뀌어요</span>
+    <span class="sb-count">${cur}반 · 추천 ${cnt}명${nearCnt ? ` (모범 여부 다른 후보 ${nearCnt}명)` : ''}</span>
+    <button type="button" class="sb-cancel" onclick="cancelSwapRecommend()">취소</button>
+  `;
+  el.className = 'on';
+  const hdr = document.querySelector('header');
+  el.style.top = ((hdr ? hdr.offsetHeight : 44) + 6) + 'px';
+}
+
+function findG4ClassOf(studentId){
+  for(const sym of G4_SYMBOLS){
+    if(g4Data[sym].some(s => s.id === studentId)) return sym;
+  }
+  return null;
+}
+
+function getConflicts(){
+  const res = [];
+  G4_SYMBOLS.forEach(sym => {
+    const list = g4Data[sym];
+    for(let i=0; i<list.length; i++){
+      for(let j=i+1; j<list.length; j++){
+        const a = list[i], b = list[j];
+        if((a.splitWith || []).includes(b.id)){
+          res.push({ type: 'split', c1: sym, s1: a, s2: b });
+        }
+        if(isSameNameConflict(a, b) && !a.isTrans && !b.isTrans){
+          res.push({ type: 'same-name', c1: sym, s1: a, s2: b });
+        }
+      }
+    }
+  });
+  return res;
+}
+
+/* ══ 11. Step 2: 신학년 협의보드 렌더링 (남자 왼쪽 / 여자 오른쪽 2분할) ══ */
+function toggleViewLayout(layout){
+  viewLayout = layout;
+  viewMode = '4th';
+  document.getElementById('btnLayoutAll').style.background = layout === 'all' ? '#e2e8f0' : '#fff';
+  document.getElementById('btnLayoutSingle').style.background = layout === 'single' ? '#e2e8f0' : '#fff';
+  document.getElementById('btnView3rd').style.background = '#fff';
+  document.getElementById('g4SingleTabs').style.display = layout === 'single' ? 'flex' : 'none';
+  if(layout === 'single') renderG4SingleTabs();
+  renderBoard();
+}
+
+function toggleViewMode(mode){
+  viewMode = mode;
+  document.getElementById('btnLayoutAll').style.background = mode === '4th' && viewLayout === 'all' ? '#e2e8f0' : '#fff';
+  document.getElementById('btnLayoutSingle').style.background = mode === '4th' && viewLayout === 'single' ? '#e2e8f0' : '#fff';
+  document.getElementById('btnView3rd').style.background = mode === '3rd' ? '#e2e8f0' : '#fff';
+  document.getElementById('g4SingleTabs').style.display = 'none';
+  renderBoard();
+}
+
+function renderG4SingleTabs(){
+  const wrap = document.getElementById('g4SingleTabs');
+  wrap.innerHTML = '';
+  G4_SYMBOLS.forEach(sym => {
+    const list = g4Data[sym] || [];
+    const active = list.filter(s => !s.isTrans);
+    const tab = document.createElement('div');
+    tab.className = 'c-tab' + (sym === curSingleG4 ? ' active' : '');
+    tab.onclick = () => { curSingleG4 = sym; renderG4SingleTabs(); renderBoard(); };
+    tab.innerHTML = `<span>${sym}반</span><span class="cnt">${active.length}명</span>`;
+    wrap.appendChild(tab);
+  });
+}
+
+function buildOriginTableHtml(activeList){
+  let hdrs = '<th>반</th>';
+  let rowM = '<td class="lbl-m">남</td>';
+  let rowF = '<td class="lbl-f">여</td>';
+  let rowT = '<td class="lbl-t">총</td>';
+  let totM = 0, totF = 0;
+
+  for(let c=1; c<=NUM_G3; c++){
+    const m = activeList.filter(s => s.g3Class === c && s.gender === '남').length;
+    const f = activeList.filter(s => s.g3Class === c && s.gender === '여').length;
+    const t = m + f;
+    totM += m; totF += f;
+    hdrs += `<th>${c}</th>`;
+    rowM += `<td>${m || ''}</td>`;
+    rowF += `<td>${f || ''}</td>`;
+    rowT += `<td class="${t >= 4 ? 'warn-high' : ''}" style="font-weight:800;">${t || ''}</td>`;
+  }
+  hdrs += '<th>계</th>';
+  rowM += `<td class="lbl-m">${totM}</td>`;
+  rowF += `<td class="lbl-f">${totF}</td>`;
+  rowT += `<td class="lbl-t">${totM + totF}</td>`;
+
+  return `
+    <table class="origin-table">
+      <thead><tr>${hdrs}</tr></thead>
+      <tbody>
+        <tr>${rowM}</tr>
+        <tr>${rowF}</tr>
+        <tr>${rowT}</tr>
+      </tbody>
+    </table>
+  `;
+}
+
+function renderBoard(){
+  if(viewMode !== '4th') swapRecSource = null;
+  refreshSwapRecState();
+  renderSummaryBar();
+  const container = document.getElementById('boardCols');
+  container.innerHTML = '';
+  const conflicts = getConflicts();
+
+  if(viewMode === '3rd'){
+    renderSwapRecBanner();
+    for(let c=1; c<=NUM_G3; c++){
+      const list = g3Data[c] || [];
+      const active = list.filter(s => !s.isTrans);
+      const col = document.createElement('div');
+      col.className = 'class-col';
+      col.innerHTML = `
+        <div class="col-hdr">
+          <div class="top"><span class="c-name">이전 ${c}반 원적</span><span class="c-count">${active.length}명</span></div>
+        </div>
+        <div style="padding:8px; display:flex; flex-direction:column; gap:4px;">
+          ${active.map(s => {
+            const g4Sym = findG4ClassOf(s.id) || '?';
+            return `<div class="s-card" style="cursor:default;"><div class="c-top"><div class="name-wrap"><span class="old-badge" style="background:#dbeafe;color:#1d4ed8;">4-${g4Sym}</span><span class="s-name">${esc(s.name)}</span></div><span style="font-size:11px;font-weight:900;color:${s.gender==='남'?'#3b82f6':'#ec4899'}">${s.gender}</span></div></div>`;
+          }).join('')}
+        </div>
+      `;
+      container.appendChild(col);
+    }
+    return;
+  }
+
+  const renderSymbols = (viewLayout === 'single') ? [curSingleG4] : G4_SYMBOLS;
+
+  renderSymbols.forEach(sym => {
+    const list = g4Data[sym] || [];
+    const active = list.filter(s => !s.isTrans);
+    const trans = list.filter(s => s.isTrans);
+
+    const mList = sortStudentList(active.filter(s => s.gender === '남'));
+    const fList = sortStudentList(active.filter(s => s.gender === '여'));
+    const mTrans = trans.filter(s => s.gender === '남').sort((a,b) => a.name.localeCompare(b.name, 'ko'));
+    const fTrans = trans.filter(s => s.gender === '여').sort((a,b) => a.name.localeCompare(b.name, 'ko'));
+    const totalLoad = active.reduce((acc, s) => acc + calcStudentScore(s), 0);
+    const aggCount = active.filter(s => (s.agg || 0) >= 2).length;
+    const modelCount = active.filter(s => s.isModel).length;
+    const specCount = active.filter(s => s.isSpec).length;
+
+    const col = document.createElement('div');
+    col.className = 'class-col';
+
+    col.innerHTML = `
+      <div class="col-hdr">
+        <div class="top">
+          <span class="c-name">${sym}반</span>
+          <span class="c-count">${active.length}명 (남${mList.length} · 여${fList.length})</span>
+        </div>
+        <div class="metrics">
+          <span class="metric-chip">부담 ${totalLoad}점</span>
+          <span class="metric-chip">🔴공격 ${aggCount}</span>
+          <span class="metric-chip">🟢모범 ${modelCount}</span>
+          ${specCount ? `<span class="metric-chip" style="background:#cffafe;color:#0e7490;">🔵특수 ${specCount}</span>` : ''}
+        </div>
+      </div>
+
+      <!-- 류류님 제안: 남자 왼쪽(연파랑) / 여자 오른쪽(연분홍) 2분할 래인 -->
+      <div class="col-gender-split">
+        <div class="gender-lane m-lane">
+          <div class="lane-title"><span style="font-weight:900;color:#2563eb;">남학생</span><span>${mList.length}명</span></div>
+          <div id="lane-m-${sym}" style="display:flex; flex-direction:column; gap:5px;"></div>
+        </div>
+        <div class="gender-lane f-lane">
+          <div class="lane-title"><span style="font-weight:900;color:#db2777;">여학생</span><span>${fList.length}명</span></div>
+          <div id="lane-f-${sym}" style="display:flex; flex-direction:column; gap:5px;"></div>
+        </div>
+      </div>
+
+      <!-- 맨 밑 이전 반별(1~11반) 남/여/총 학생수 분포표 -->
+      <div class="origin-table-wrap">
+        ${buildOriginTableHtml(active)}
+      </div>
+    `;
+
+    container.appendChild(col);
+
+    // 카드 채우기 (모범 위 -> 점수순 -> 일반 -> 빈줄 띄우고 전학생 맨 아래)
+    const mWrap = col.querySelector(`#lane-m-${sym}`);
+    const fWrap = col.querySelector(`#lane-f-${sym}`);
+
+    mList.forEach(s => {
+      const isConflict = conflicts.some(c => (c.s1.id === s.id || c.s2.id === s.id) && c.c1 === sym);
+      mWrap.appendChild(createStudentBoardCard(s, sym, isConflict));
+    });
+    if(mTrans.length > 0){
+      const sep = document.createElement('div');
+      sep.className = 'trans-lane-sep';
+      sep.innerHTML = '✈️ 전학예정';
+      mWrap.appendChild(sep);
+      mTrans.forEach(s => {
+        mWrap.appendChild(createStudentBoardCard(s, sym, false));
+      });
+    }
+
+    fList.forEach(s => {
+      const isConflict = conflicts.some(c => (c.s1.id === s.id || c.s2.id === s.id) && c.c1 === sym);
+      fWrap.appendChild(createStudentBoardCard(s, sym, isConflict));
+    });
+    if(fTrans.length > 0){
+      const sep = document.createElement('div');
+      sep.className = 'trans-lane-sep';
+      sep.innerHTML = '✈️ 전학예정';
+      fWrap.appendChild(sep);
+      fTrans.forEach(s => {
+        fWrap.appendChild(createStudentBoardCard(s, sym, false));
+      });
+    }
+  });
+
+  renderSwapRecBanner();
+}
+
+function createStudentBoardCard(s, curSym, isConflict){
+  const isSelected = tapSwapSource && tapSwapSource.studentId === s.id;
+  const isRecSource = !!swapRecSource && swapRecSource === s.id;
+  const isRecTarget = !!swapRecSource && swapRecSet.has(s.id);
+  const isRecDim = !!swapRecSource && !isRecSource && !isRecTarget;
+  const canRecommend = !s.isTrans;
+  const card = document.createElement('div');
+  const genderClass = s.gender === '남' ? 'male' : 'female';
+  card.className = `s-card ${genderClass}` + (s.isTrans ? ' is-trans' : '') + (isConflict ? ' conflict' : '') + (isSelected ? ' selected' : '') + (isRecSource ? ' swaprec-src' : '') + (isRecTarget ? ' swaprec-rec' : '') + (isRecDim ? ' swaprec-dim' : '');
+  card.draggable = true;
+  card.dataset.id = s.id;
+  card.dataset.class = curSym;
+
+  // 마우스 드래그 & 드롭 이벤트
+  card.ondragstart = (e) => {
+    dragSource = { fromClass: curSym, studentId: s.id };
+    card.classList.add('selected');
+    e.dataTransfer.setData('text/plain', s.id);
+  };
+  card.ondragover = (e) => {
+    e.preventDefault();
+    card.classList.add('swap-target');
+  };
+  card.ondragleave = () => {
+    card.classList.remove('swap-target');
+  };
+  card.ondrop = (e) => {
+    e.preventDefault();
+    card.classList.remove('swap-target');
+    if(dragSource && dragSource.studentId !== s.id){
+      handleSwapStudents(dragSource, { toClass: curSym, studentId: s.id });
+      dragSource = null;
+    }
+  };
+  card.ondragend = () => {
+    card.classList.remove('selected');
+    document.querySelectorAll('.s-card').forEach(c => c.classList.remove('swap-target'));
+    dragSource = null;
+  };
+
+  // 모바일 터치 드래그 & 터치 스왑 (+ 길게 0.5초 누르면 맞교환 추천)
+  let touchMoved = false;
+  let longPressTimer = null;
+  let longPressFired = false;
+  card.addEventListener('touchstart', (e) => {
+    touchMoved = false;
+    longPressFired = false;
+    dragSource = { fromClass: curSym, studentId: s.id };
+    if(canRecommend && !(s.joinWith || []).length && curStep === 2 && viewMode === '4th'){
+      clearTimeout(longPressTimer);
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        longPressFired = true;
+        startSwapRecommend(null, s.id);
+      }, 500);
+    }
+  }, { passive: true });
+
+  card.addEventListener('touchmove', (e) => {
+    touchMoved = true;
+    if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
+    const touch = e.touches[0];
+    const elemBelow = document.elementFromPoint(touch.clientX, touch.clientY);
+    const targetCard = elemBelow ? elemBelow.closest('.s-card') : null;
+    document.querySelectorAll('.s-card').forEach(c => c.classList.remove('swap-target'));
+    if(targetCard && targetCard !== card){
+      targetCard.classList.add('swap-target');
+    }
+  }, { passive: true });
+
+  card.addEventListener('touchend', (e) => {
+    if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
+    document.querySelectorAll('.s-card').forEach(c => c.classList.remove('swap-target'));
+    if(longPressFired){ longPressFired = false; dragSource = null; return; }
+    if(touchMoved){
+      const touch = e.changedTouches[0];
+      const elemBelow = document.elementFromPoint(touch.clientX, touch.clientY);
+      const targetCard = elemBelow ? elemBelow.closest('.s-card') : null;
+      if(targetCard && targetCard.dataset.id && targetCard.dataset.id !== s.id){
+        handleSwapStudents(dragSource, { toClass: targetCard.dataset.class, studentId: targetCard.dataset.id });
+      }
+      dragSource = null;
+    } else {
+      // 탭 방식 스왑
+      handleCardTap(s, curSym);
+    }
+  });
+
+  // PC 클릭 스왑
+  card.onclick = (e) => {
+    if(!dragSource) handleCardTap(s, curSym);
+  };
+
+  // 도트 목록
+  const dotsHtml = [];
+  if(s.agg > 0) dotsHtml.push(`<span class="dot agg" title="공격성 ${s.agg}등급"></span>`);
+  if(s.life > 0) dotsHtml.push(`<span class="dot life" title="생활부진 ${s.life}등급"></span>`);
+  if(s.study > 0) dotsHtml.push(`<span class="dot study" title="학습부진 ${s.study}등급"></span>`);
+  if(s.isSpec) dotsHtml.push(`<span class="dot spec" title="특수"></span>`);
+  if(s.isModel) dotsHtml.push(`<span class="dot model" title="모범"></span>`);
+  if(s.isParent) dotsHtml.push(`<span class="dot parent" title="예민"></span>`);
+
+  const chipsHtml = [];
+  (s.splitWith || []).forEach(tId => {
+    const t = findStudentById(tId);
+    if(t) chipsHtml.push(`<span style="background:#ffe4e6;color:#e11d48;font-size:9.5px;padding:1px 3px;border-radius:3px;font-weight:700;">✂️${t.name}</span>`);
+  });
+  (s.joinWith || []).forEach(tId => {
+    const t = findStudentById(tId);
+    if(t) chipsHtml.push(`<span style="background:#dbeafe;color:#1d4ed8;font-size:9.5px;padding:1px 3px;border-radius:3px;font-weight:700;">🤝${t.name}</span>`);
+  });
+
+  const baseVal = getBaseLevel(s);
+  const baseBadge = baseVal > 0
+    ? `<span title="기본 단계(높을수록 우수·모범)" style="font-size:10px;font-weight:800;padding:0 4px;border-radius:4px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">${baseVal}단계</span>`
+    : '';
+
+  card.innerHTML = `
+    <div class="c-top">
+      <div class="name-wrap">
+        <span class="old-badge">3-${s.g3Class}${s.num ? "-" + s.num : ""}</span>
+        <span class="s-name">${esc(s.name)}</span>
+        ${baseBadge}
+      </div>
+      ${canRecommend ? `<button type="button" class="swaprec-btn" title="맞교환 추천: 같은 성별·비슷한 부담점수 학생을 초록색으로 표시" onclick="startSwapRecommend(event, '${s.id}')">⇄</button>` : ''}
+      <div class="dots" onclick="showDotPopover(event, '${s.id}', '${curSym}')">
+        ${dotsHtml.join('')}
+      </div>
+    </div>
+    ${isRecSource ? `<span class="swaprec-tag src">🔵 바꿀 학생</span>` : (isRecTarget ? `<span class="swaprec-tag rec">🟢 추천</span>` : '')}
+    ${chipsHtml.length ? `<div style="display:flex;gap:3px;flex-wrap:wrap;">${chipsHtml.join('')}</div>` : ''}
+  `;
+
+  return card;
+}
+
+/* ══ 12. 맞바꾸기(스왑) 인터랙션 ══ */
+function handleCardTap(s, curSym){
+  if(viewMode !== '4th') return;
+  if(Date.now() - lastAutoSwapAt < 300) return;
+  if(swapRecSource){ handleSwapRecCardClick(s.id); return; }
+  if(!tapSwapSource){
+    tapSwapSource = { fromClass: curSym, studentId: s.id, name: s.name, gender: s.gender };
+    showToast(`🔄 [${s.name}] 선택됨! 맞바꿀 다른 학생 카드를 눌러주세요. (같은 카드 누르면 취소)`, 3500);
+    renderBoard();
+  } else if(tapSwapSource.studentId === s.id){
+    tapSwapSource = null;
+    showToast('선택이 취소되었습니다.', 1500);
+    renderBoard();
+  } else {
+    const src = tapSwapSource;
+    tapSwapSource = null;
+    handleSwapStudents(src, { toClass: curSym, studentId: s.id });
+  }
+}
+
+function handleSwapStudents(src, dest){
+  if(!src || !dest || src.studentId === dest.studentId) return;
+
+  const s1 = findStudentById(src.studentId);
+  const s2 = findStudentById(dest.studentId);
+  if(!s1 || !s2) return;
+
+  const c1 = src.fromClass;
+  const c2 = dest.toClass;
+
+  g4Data[c1] = g4Data[c1].filter(x => x.id !== s1.id);
+  g4Data[c2] = g4Data[c2].filter(x => x.id !== s2.id);
+  g4Data[c1].push(s2);
+  g4Data[c2].push(s1);
+
+  renderBoard();
+  autoSaveLocalOnly();
+  scheduleCloudSaveG4([c1, c2]);
+
+  const confs = getConflicts();
+  const involvedConf = confs.find(c => c.s1.id === s1.id || c.s2.id === s1.id || c.s1.id === s2.id || c.s2.id === s2.id);
+  if(involvedConf){
+    if(involvedConf.type === 'split'){
+      showToast(`⚠️ [분반 충돌 경고]\n${involvedConf.s1.name} 학생과 ${involvedConf.s2.name} 학생은 필수 분반(분리) 대상입니다!\n두 학생이 ${involvedConf.c1}반에 함께 배정되었습니다.`, 5000);
+    } else if(involvedConf.type === 'same-name'){
+      showToast(`⚠️ [동명이인 중복 경고]\n${involvedConf.s1.name} 학생이 ${involvedConf.c1}반에 2명 중복 배정되었습니다!`, 4500);
+    }
+  }
+
+  if(s1.gender !== s2.gender && c1 !== c2){
+    showToast(`ℹ️ [성비 변경 알림]\n남학생과 여학생을 맞바꾸어 각 반의 남녀 성비가 변경되었습니다.`, 3000);
+  }
+}
+
+/* ══ 13. 도트 상세 팝오버 ══ */
+function showDotPopover(event, sId, cSym){
+  event.stopPropagation();
+  const s = findStudentById(sId);
+  if(!s) return;
+  const baseVal = getBaseLevel(s);
+
+  const pop = document.getElementById('dotPopover');
+  pop.innerHTML = `
+    <h4>[3-${s.g3Class}반] ${esc(s.name)} (${s.gender})</h4>
+    <div class="popover-row"><span>기본 단계:</span> <b>${baseVal > 0 ? baseVal + '단계 (높을수록 우수·모범)' : '미입력'}</b></div>
+    <div class="popover-row"><span>생활부진:</span> <b>${s.life ? s.life + '단계' : '0'}</b></div>
+    <div class="popover-row"><span>공격성:</span> <b>${s.agg ? s.agg + '단계' : '0'}</b></div>
+    <div class="popover-row"><span>학습부진:</span> <b>${s.study ? s.study + '단계' : '0'}</b></div>
+    <div class="popover-row"><span>특수통합:</span> <b>${s.isSpec ? '대상 (3점)' : '아님'}</b></div>
+    <div class="popover-row"><span>모범아:</span> <b>${s.isModel ? '모범아' : '아님'}</b></div>
+    <div class="popover-row"><span>학부모:</span> <b>${s.isParent ? '예민 (1점)' : '보통'}</b></div>
+    <div class="popover-row" style="border-top:1px dashed #cbd5e1; margin-top:5px; padding-top:5px;"><span>지도 부담점수:</span> <b style="color:var(--pri); font-size:14px;">${calcStudentScore(s)}점</b></div>
+    ${(s.splitWith || []).length ? `<div style="margin-top:6px; color:#e11d48; font-weight:800;">✂️ 분반: ${s.splitWith.map(id => (findStudentById(id) || {}).name || '').join(', ')}</div>` : ''}
+    ${(s.joinWith || []).length ? `<div style="margin-top:3px; color:#1d4ed8; font-weight:800;">🤝 합반: ${s.joinWith.map(id => (findStudentById(id) || {}).name || '').join(', ')}</div>` : ''}
+    ${(s.memos || []).length ? `<div style="margin-top:3px; color:#b45309; font-weight:700;">📝 메모: ${s.memos.map(m => esc(m)).join(' / ')}</div>` : ''}
+  `;
+
+  const rect = event.currentTarget.getBoundingClientRect();
+  pop.style.left = Math.min(window.innerWidth - 300, Math.max(10, rect.left - 100)) + 'px';
+  pop.style.top = (rect.bottom + 6) + 'px';
+  pop.style.display = 'block';
+}
+
+/* ══ 14. 상단 요약 바 ══ */
+function renderSummaryBar(){
+  const wrap = document.getElementById('summaryBar');
+  wrap.innerHTML = '';
+
+  const allActive = [];
+  G4_SYMBOLS.forEach(s => (g4Data[s]||[]).forEach(x => { if(!x.isTrans) allActive.push(x); }));
+
+  const totalCnt = allActive.length;
+  const mTotal = allActive.filter(s => s.gender === '남').length;
+  const fTotal = allActive.filter(s => s.gender === '여').length;
+  const avgLoad = (allActive.reduce((acc, s) => acc + calcStudentScore(s), 0) / NUM_G4).toFixed(1);
+
+  wrap.innerHTML = `
+    <div class="stat-box">
+      <div class="title">총 신학년 진학 학생수</div>
+      <div class="val">${totalCnt}명</div>
+      <div class="sub">남 ${mTotal}명 · 여 ${fTotal}명</div>
+    </div>
+    <div class="stat-box">
+      <div class="title">반당 평균 인원</div>
+      <div class="val">${(totalCnt / NUM_G4).toFixed(1)}명</div>
+      <div class="sub">반당 남 ${(mTotal/NUM_G4).toFixed(1)} · 여 ${(fTotal/NUM_G4).toFixed(1)}</div>
+    </div>
+    <div class="stat-box">
+      <div class="title">반당 평균 부담점수</div>
+      <div class="val">${avgLoad}점</div>
+      <div class="sub">10개 반 균등 분산 목표</div>
+    </div>
+    <div class="stat-box">
+      <div class="title">분반 충돌 현황</div>
+      <div class="val" style="color:${getConflicts().length ? 'var(--danger)' : 'var(--safe)'};">
+        ${getConflicts().length ? `⚠️ ${getConflicts().length}건` : '✅ 0건 (완벽)'}
+      </div>
+      <div class="sub">${getConflicts().length ? '충돌 카드가 붉은색으로 깜빡입니다' : '모든 분반·동명이인 규칙 준수'}</div>
+    </div>
+  `;
+}
+
+function updateSummaryBar(){ renderSummaryBar(); }
+
+function updateFooterStats(){
+  const all = getAllStudents();
+  const m = all.filter(s => s.gender === '남' && !s.isTrans).length;
+  const f = all.filter(s => s.gender === '여' && !s.isTrans).length;
+  const tr = all.filter(s => s.isTrans).length;
+  document.getElementById('footerStats').textContent = `전체 입력 학생: ${all.length}명 (남 ${m}, 여 ${f}) · ✈️ 전학예정 ${tr}명`;
+}
+
+/* ══ 15. 엑셀 다운로드 연동 ══ */
+async function downloadExcel(){
+  const all = getAllStudents();
+  if(all.length === 0){ showToast('학생 데이터가 없습니다.'); return; }
+
+  const g3Stats = {};
+  for(let c=1; c<=NUM_G3; c++){
+    const list = g3Data[c] || [];
+    g3Stats[String(c)] = {
+      m: list.filter(s => s.gender === '남' && !s.isTrans).length,
+      f: list.filter(s => s.gender === '여' && !s.isTrans).length
+    };
+  }
+
+  const g4Classes = {};
+  const allStudentsList = [];
+
+  G4_SYMBOLS.forEach(sym => {
+    const list = g4Data[sym] || [];
+    g4Classes[sym] = list.map(s => {
+      let remark = '';
+      if(s.isTrans) remark = '전출예정';
+      else if(s.isSpec) remark = '통합(특수)';
+      else if((s.joinWith || []).length) remark = '쌍생아/합반';
+
+      let note = '';
+      const baseVal = getBaseLevel(s);
+      if(baseVal > 0) note += `${baseVal}단계 `;
+      if(s.agg > 0) note += `공격${s.agg} `;
+      if(s.life > 0) note += `생활${s.life} `;
+      if(s.isModel) note += `모범 `;
+      if(s.isParent) note += `예민 `;
+
+      const item = {
+        name: s.name,
+        gender: s.gender,
+        old_class: s.g3Class,
+        note: note.trim(),
+        remark: remark.trim(),
+        is_transfer: !!s.isTrans
+      };
+      allStudentsList.push({
+        name: s.name,
+        old_grade: 3,
+        old_class: s.g3Class,
+        new_class: sym + '반'
+      });
+      return item;
+    });
+  });
+
+  const payload = {
+    g3_stats: g3Stats,
+    g4_classes: g4Classes,
+    all_students: allStudentsList
+  };
+
+  try {
+    const res = await fetch('api/export-excel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if(json.ok && json.base64){
+      const byteChars = atob(json.base64);
+      const byteNumbers = new Array(byteChars.length);
+      for(let i=0; i<byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = json.filename || '학급_반편성결과.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('엑셀 파일이 성공적으로 다운로드되었습니다!');
+    } else {
+      throw new Error(json.error || '내보내기 실패');
+    }
+  } catch(e) {
+    console.log('백엔드 미연결 -> 로컬 순수 JS 엑셀 생성기로 전환:', e);
+    try {
+      const b64 = buildLocalXlsxBase64(g3Stats, g4Classes, allStudentsList);
+      const byteChars = atob(b64);
+      const byteNumbers = new Array(byteChars.length);
+      for(let i=0; i<byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+      const blob = new Blob([new Uint8Array(byteNumbers)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '학급_반편성결과.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('엑셀(.xlsx) 파일이 다운로드되었습니다!');
+    } catch(err2) {
+      showToast('엑셀 생성 중 오류가 발생했습니다: ' + err2.message, 4500);
+    }
+  }
+}
+
+function copyExcelTable(){
+  const all = getAllStudents();
+  if(all.length === 0){ showToast('학생 데이터가 없습니다.'); return; }
+  let lines = [];
+  lines.push(['배정반', '번호', '이전반', '출석번호', '성명', '성별', '참고', '비고'].join('\t'));
+  G4_SYMBOLS.forEach(sym => {
+    const list = (g4Data[sym] || []).slice().sort((a,b) => {
+      if(a.gender !== b.gender) return a.gender === '남' ? -1 : 1;
+      return a.name.localeCompare(b.name, 'ko');
+    });
+    list.forEach((s, idx) => {
+      let note = [];
+      if(s.isModel) note.push('모범');
+      if(s.life > 0) note.push('생활' + s.life);
+      if(s.agg > 0) note.push('공격' + s.agg);
+      if(s.study > 0) note.push('학습' + s.study);
+      if(s.isSpec) note.push('특수');
+      if(s.isParent) note.push('학부모');
+      let remark = s.isTrans ? '전출예정' : ((s.joinWith||[]).length ? '합반' : '');
+      lines.push([sym + '반', idx + 1, s.g3Class + '반', (s.num||'') + '번', s.name, s.gender, note.join(' '), remark].join('\t'));
+    });
+  });
+  const text = lines.join('\n');
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(() => {
+      showToast('📋 복사 완료! 엑셀을 열고 Ctrl+V로 붙여넣으세요.', 3500);
+    }).catch(() => fallbackCopyText(text));
+  } else {
+    fallbackCopyText(text);
+  }
+}
+
+function fallbackCopyText(text){
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+  showToast('📋 복사 완료! 엑셀을 열고 Ctrl+V로 붙여넣으세요.', 3500);
+}
+
+/* 순수 JS .xlsx 생성기 (비압축 ZIP STORE + XML) */
+function buildLocalXlsxBase64(g3Stats, g4Classes, allStudentsList){
+  function xmlEsc(v){
+    return String(v == null ? '' : v)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+  function colName(c){
+    let s = '';
+    while(c > 0){ const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); }
+    return s;
+  }
+  function makeSheetXml(rows){
+    let out = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>';
+    rows.forEach((r, ri) => {
+      out += `<row r="${ri+1}">`;
+      r.forEach((val, ci) => {
+        if(val === '' || val == null) return;
+        const ref = colName(ci+1) + (ri+1);
+        if(typeof val === 'number'){
+          out += `<c r="${ref}"><v>${val}</v></c>`;
+        } else {
+          out += `<c r="${ref}" t="inlineStr"><is><t>${xmlEsc(val)}</t></is></c>`;
+        }
+      });
+      out += '</row>';
+    });
+    out += '</sheetData></worksheet>';
+    return out;
+  }
+
+  // Sheet 1: 학생수
+  const s1Rows = [['구분', '반', '남', '여', '합계']];
+  for(let c=1; c<=NUM_G3; c++){
+    const st = g3Stats[String(c)] || {m:0, f:0};
+    s1Rows.push(['이전반', c+'반', st.m, st.f, st.m + st.f]);
+  }
+  G4_SYMBOLS.forEach(sym => {
+    const list = g4Classes[sym] || [];
+    const m = list.filter(x => x.gender === '남' && !x.is_transfer).length;
+    const f = list.filter(x => x.gender === '여' && !x.is_transfer).length;
+    s1Rows.push(['배정반', sym+'반', m, f, m + f]);
+  });
+
+  // Sheet 2: 학급 배정
+  const s2Rows = [['번호', '이전반', '성명', '배정반']];
+  allStudentsList.forEach((st, idx) => {
+    s2Rows.push([idx+1, st.old_class+'반', st.name, st.new_class]);
+  });
+
+  // Sheet 3: 배정 명단
+  const s3Rows = [['배정반', '번호', '이전반', '성명', '성별', '참고', '비고']];
+  G4_SYMBOLS.forEach(sym => {
+    const list = g4Classes[sym] || [];
+    list.forEach((st, idx) => {
+      s3Rows.push([sym+'반', idx+1, st.old_class+'반', st.name, st.gender, st.note || '', st.remark || '']);
+    });
+  });
+
+  const files = {
+    '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+    '_rels/.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    'xl/workbook.xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="학생수" sheetId="1" r:id="rId1"/><sheet name="학급 배정" sheetId="2" r:id="rId2"/><sheet name="2027학년도 학급" sheetId="3" r:id="rId3"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/></Relationships>',
+    'xl/worksheets/sheet1.xml': makeSheetXml(s1Rows),
+    'xl/worksheets/sheet2.xml': makeSheetXml(s2Rows),
+    'xl/worksheets/sheet3.xml': makeSheetXml(s3Rows)
+  };
+
+  // CRC32
+  const crcTable = new Uint32Array(256);
+  for(let i=0;i<256;i++){
+    let c=i;
+    for(let k=0;k<8;k++) c = (c&1) ? (0xedb88320 ^ (c>>>1)) : (c>>>1);
+    crcTable[i] = c>>>0;
+  }
+  function crc32(buf){
+    let crc = 0xffffffff;
+    for(let i=0;i<buf.length;i++) crc = crcTable[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  const enc = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  Object.keys(files).forEach(name => {
+    const nameBytes = enc.encode(name);
+    const dataBytes = enc.encode(files[name]);
+    const crc = crc32(dataBytes);
+    const len = dataBytes.length;
+
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(8, 0, true); // STORE
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, len, true);
+    lv.setUint32(22, len, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lh.set(nameBytes, 30);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(10, 0, true); // STORE
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, len, true);
+    cv.setUint32(24, len, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+
+    localParts.push(lh, dataBytes);
+    centralParts.push(ch);
+    offset += lh.length + len;
+  });
+
+  const cdSize = centralParts.reduce((s, a) => s + a.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, centralParts.length, true);
+  ev.setUint16(10, centralParts.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+
+  const totalLen = offset + cdSize + eocd.length;
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  localParts.forEach(p => { out.set(p, pos); pos += p.length; });
+  centralParts.forEach(p => { out.set(p, pos); pos += p.length; });
+  out.set(eocd, pos);
+
+  let bin = '';
+  const chunk = 0x8000;
+  for(let i=0; i<out.length; i+=chunk){
+    bin += String.fromCharCode.apply(null, out.subarray(i, i+chunk));
+  }
+  return btoa(bin);
+}
+

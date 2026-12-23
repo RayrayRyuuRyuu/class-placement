@@ -452,18 +452,29 @@ function toggleViewMode(mode){
   renderBoard();
 }
 
+let lastScrolledG4TabSymbol = null;
 function renderG4SingleTabs(){
   const wrap = document.getElementById('g4SingleTabs');
+  if(!wrap) return;
+  const prevScrollLeft = wrap.scrollLeft;
+  const tabChanged = (curSingleG4 !== lastScrolledG4TabSymbol);
   wrap.innerHTML = '';
   G4_SYMBOLS.forEach(sym => {
     const list = g4Data[sym] || [];
     const active = list.filter(s => !s.isTrans);
     const tab = document.createElement('div');
     tab.className = 'c-tab' + (sym === curSingleG4 ? ' active' : '');
+    tab.setAttribute('data-class', sym);
     tab.onclick = () => { curSingleG4 = sym; renderG4SingleTabs(); renderBoard(); };
     tab.innerHTML = `<span>${sym}반</span><span class="cnt">${active.length}명</span>`;
     wrap.appendChild(tab);
   });
+  if(tabChanged){
+    lastScrolledG4TabSymbol = curSingleG4;
+    requestAnimationFrame(() => scrollActiveClassTabIntoView(wrap));
+  } else {
+    wrap.scrollLeft = prevScrollLeft;
+  }
 }
 
 function buildOriginTableHtml(activeList){

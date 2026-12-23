@@ -60,6 +60,8 @@ function goStep(step){
   const bAct = document.getElementById('bottomActionWrap');
   if(step === 1){
     bBar.style.display = 'flex';
+    // 1단계로 돌아오면(탭 바가 다시 보일 때) 활성 반 탭이 가운데에 오도록 맞춘다.
+    requestAnimationFrame(() => { if(curStep === 1) scrollActiveClassTabIntoView(document.getElementById('g3Tabs')); });
   } else if(step === 2){
     bBar.style.display = 'none';
     document.getElementById('btnLayoutAll').style.background = viewMode === '4th' && viewLayout === 'all' ? '#e2e8f0' : '#fff';
@@ -599,9 +601,15 @@ function doToggleCurrentClassDone(){
   }
 }
 
-function renderG3Tabs(scrollTab = false){
+let lastScrolledG3TabClass = null;
+let g3AutoScrollUntil = 0;   // 반이 바뀐 직후 잠시(스무스 스크롤 중) 재렌더가 와도 가운데 정렬을 다시 맞춘다
+function renderG3Tabs(){
   const wrap = document.getElementById('g3Tabs');
   if(!wrap) return;
+  const prevScrollLeft = wrap.scrollLeft;
+  // 실제로 보이는 반이 바뀔 때만 자동 스크롤한다(3초 폴링·실시간 동기화 재렌더로는 안 튕기게).
+  const classChanged = (curClass !== lastScrolledG3TabClass);
+  const keepCentering = classChanged || (Date.now() < g3AutoScrollUntil);
   wrap.innerHTML = '';
   for(let i=1; i<=NUM_G3; i++){
     const list = (g3Data[i] || []).filter(s => s.name && s.name.trim().length > 0);
@@ -614,23 +622,44 @@ function renderG3Tabs(scrollTab = false){
     tab.onclick = () => {
       curClass = i;
       applyDefaultStep1SubMode(curClass);   // 완료(✅)된 반이면 '2. 특성 평가'부터, 미완료 반이면 '1. 명단 입력'부터
-      renderG3Tabs(true);
+      renderG3Tabs();
       renderStudentList();
     };
     tab.innerHTML = `<span>${i}반${isDone ? ' ✅' : ''}</span><span class="cnt">${list.length}명 (남${m}·여${f})</span>`;
     wrap.appendChild(tab);
-    if(scrollTab && i === curClass){
-      setTimeout(() => {
-        try {
-          const wrapRect = wrap.getBoundingClientRect();
-          const tabRect = tab.getBoundingClientRect();
-          if(tabRect.left < wrapRect.left || tabRect.right > wrapRect.right){
-            wrap.scrollLeft += (tabRect.left - wrapRect.left) - (wrap.clientWidth / 2 - tab.clientWidth / 2);
-          }
-        } catch(err){}
-      }, 10);
-    }
   }
+  if(keepCentering){
+    lastScrolledG3TabClass = curClass;
+    g3AutoScrollUntil = Date.now() + 900;
+    requestAnimationFrame(() => scrollActiveClassTabIntoView(wrap));
+  } else {
+    // 같은 반을 다시 그릴 때는 보던 가로 스크롤 위치를 그대로 유지
+    wrap.scrollLeft = prevScrollLeft;
+  }
+}
+
+/* 활성(.active) 반 탭을 가로 탭 바의 가운데로 자동 스크롤 (상단 공통) */
+function scrollActiveClassTabIntoView(wrap){
+  if(!wrap) return;
+  const active = wrap.querySelector('.c-tab.active');
+  if(!active) return;
+  try {
+    const wr = wrap.getBoundingClientRect();
+    const ar = active.getBoundingClientRect();
+    if(ar.width <= 0 || wr.width <= 0) return;
+    const vh = window.innerHeight || document.documentElement.clientHeight;
+    // 탭 바가 화면 세로 안에 보이면 표준 API로 가운데 정렬
+    if(wr.top >= 0 && wr.bottom <= vh && typeof active.scrollIntoView === 'function'){
+      active.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      return;
+    }
+    // 화면 밖으로 내려간 상태(스와이프 도중 등)에서는 탭 바만 가로로 움직여 페이지가 위로 튀지 않게 한다.
+    const delta = (ar.left + ar.width / 2) - (wr.left + wr.width / 2);
+    const maxLeft = Math.max(0, wrap.scrollWidth - wrap.clientWidth);
+    const target = Math.max(0, Math.min(wrap.scrollLeft + delta, maxLeft));
+    if(typeof wrap.scrollTo === 'function') wrap.scrollTo({ left: target, behavior: 'smooth' });
+    else wrap.scrollLeft = target;
+  } catch(e){}
 }
 
 function updateG3TabSummary(c){

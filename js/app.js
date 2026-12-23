@@ -320,16 +320,6 @@ function downloadAllBackup(){
   }
 }
 
-function updateBackupBarLabels(){
-  const b = document.getElementById('btnBackupClass');
-  if(b) b.textContent = `💾 현재 반(${curClass}반) 백업`;
-  const hint = document.getElementById('backupBarHint');
-  if(hint){
-    const n = namedStudentsOf(curClass).length;
-    hint.textContent = `지금 ${curClass}반 ${n}명 입력됨 · 파일은 내 컴퓨터·폰에 저장되고, 실수로 지워도 되살릴 수 있습니다.`;
-  }
-}
-
 function openBackupCenter(){
   const body = document.getElementById('backupCenterBody');
   if(!body) return;

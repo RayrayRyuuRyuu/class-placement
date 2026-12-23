@@ -153,7 +153,6 @@ function updateStudentNum(id, val){
 
 function renderStudentList(){
   ensureClassSlots(curClass);
-  updateBackupBarLabels();
   const isDone = !!classDone[curClass];
 
   const btnR = document.getElementById('btnModeRoster');

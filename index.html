@@ -1250,6 +1250,7 @@ function autoSaveLocalOnly(){
       g3Data: g3Data,
       g4Data: g4Data,
       classDone: classDone,
+      classDoneAt: classDoneAt,
       savedAt: Date.now()
     };
     localStorage.setItem('class_placement_db_v1', JSON.stringify(payload));
@@ -1295,10 +1296,24 @@ function scheduleCloudSaveClass(cls){
     const payload = {
       list: g3Data[cls] || [],
       done: !!classDone[cls],
+      doneAt: classDoneAt[cls] || 0,
       updatedAt: Date.now()
     };
     sbUpsertRow(rk, payload);
   }, 400);
+}
+
+// 완료 체크 전용 행(class_done_N): 명단 저장(class_N)과 분리해 두어
+// 다른 기기의 목록 저장·다른 반 수정·동시 편집이 '입력 완료(✅)' 상태를 덮어쓰지 못하게 한다.
+function scheduleCloudSaveDone(cls){
+  if(!cls) return;
+  if(!cloudInitialLoaded) return;
+  if(pendingDoneTimers[cls]) clearTimeout(pendingDoneTimers[cls]);
+  pendingDoneTimers[cls] = setTimeout(() => {
+    delete pendingDoneTimers[cls];
+    const rk = 'class_done_' + cls;
+    sbUpsertRow(rk, { done: !!classDone[cls], doneAt: classDoneAt[cls] || Date.now() });
+  }, 120);
 }
 
 function scheduleCloudSaveG4(syms){
@@ -1328,23 +1343,66 @@ function applyCloudRow(row, silent = true, force = false){
   if(!d) return false;
   if(Date.now() - (lastLocalWriteAt[rk] || 0) < 2500) return false;
 
-  if(rk.startsWith('class_')){
+  if(rk.startsWith('class_done_')){
+    // 완료 체크 전용 행(class_done_N): 이 반의 '입력 완료' 상태는 이 행으로만 결정된다.
+    const c = parseInt(rk.replace('class_done_', ''), 10);
+    if(!c || c < 1 || c > NUM_G3) return false;
+    if(pendingDoneTimers[c]) return false;
+    hasClassDoneRow[c] = true;
+
+    const remoteDone = !!d.done;
+    const remoteAt = Number(d.doneAt) || 0;
+    const localAt = Number(classDoneAt[c]) || 0;
+    if(remoteAt && localAt && remoteAt < localAt) return false;   // 내 기기의 완료 변경이 더 최신
+    const doneChanged = (remoteDone !== !!classDone[c]);
+    if(!doneChanged && remoteAt <= localAt) return false;
+
+    classDone[c] = remoteDone;
+    if(remoteAt > localAt) classDoneAt[c] = remoteAt;
+    autoSaveLocalOnly();
+    if(curStep === 1){
+      renderG3Tabs();
+      if(curClass === c){
+        syncDefaultStep1SubModeFromDone(c);
+        renderStudentList();
+      }
+    } else if(curStep === 2){
+      updateSummaryBar();
+    }
+    return true;
+  } else if(rk.startsWith('class_')){
     const c = parseInt(rk.replace('class_', ''), 10);
     if(!c || c < 1 || c > NUM_G3) return false;
     if(pendingClassTimers[c]) return false;
     if(!force && isTypingInCurrentClass(c)) return false;
 
-    const remoteJson = JSON.stringify({ list: d.list || [], done: !!d.done });
-    const localJson = JSON.stringify({ list: g3Data[c] || [], done: !!classDone[c] });
-    if(remoteJson === localJson) return false;
+    const remoteList = Array.isArray(d.list) ? d.list : [];
+    const listChanged = JSON.stringify(remoteList) !== JSON.stringify(g3Data[c] || []);
 
-    g3Data[c] = Array.isArray(d.list) ? d.list : [];
-    classDone[c] = !!d.done;
+    // 완료 체크: 전용 행(class_done_N)이 이미 있으면 목록 행(class_N)의 done 플래그는 완료 상태를 바꾸지 못한다.
+    // (옛 버전 기기가 보낸 목록 저장이 완료 체크를 풀던 문제 방지)
+    let doneChanged = false;
+    if(!hasClassDoneRow[c] && !pendingDoneTimers[c]){
+      const remoteDone = !!d.done;
+      const remoteDoneAt = Number(d.doneAt) || 0;
+      const localDoneAt = Number(classDoneAt[c]) || 0;
+      if(!(remoteDoneAt && localDoneAt && remoteDoneAt < localDoneAt)){
+        doneChanged = (remoteDone !== !!classDone[c]);
+        classDone[c] = remoteDone;
+        if(remoteDoneAt > localDoneAt) classDoneAt[c] = remoteDoneAt;
+      }
+    }
+    if(!listChanged && !doneChanged) return false;
+
+    g3Data[c] = remoteList;
     ensureClassSlots(c);
     autoSaveLocalOnly();
     if(curStep === 1){
       renderG3Tabs();
-      if(curClass === c) renderStudentList();
+      if(curClass === c){
+        syncDefaultStep1SubModeFromDone(c);
+        renderStudentList();
+      }
     } else if(curStep === 2){
       updateSummaryBar();
     }
@@ -1403,9 +1461,33 @@ async function loadAllFromCloud(silent = true, force = false){
       if(rows.some(r => r && r.room_key && r.room_key.startsWith('g4_class_'))){
         hasPerClassG4Cloud = true;
       }
+      // 완료 전용 행(class_done_N)이 있는 반을 먼저 표시해, 목록 행(class_N)의 옛 done 값이 완료 상태를 흔들지 않게 한다.
+      rows.forEach(r => {
+        const rk = r && r.room_key;
+        if(rk && rk.startsWith('class_done_')){
+          const c = parseInt(rk.replace('class_done_', ''), 10);
+          if(c >= 1 && c <= NUM_G3) hasClassDoneRow[c] = true;
+        }
+      });
       rows.forEach(r => {
         if(applyCloudRow(r, silent, force)) changed = true;
       });
+      // 기존에 class_N.done=true 로만 저장돼 있던 완료 체크를 전용 행(class_done_N)으로 한 번 옮겨 둔다.
+      if(force && typeof sbUpsertRow === 'function'){
+        rows.forEach(r => {
+          const rk = r && r.room_key;
+          if(!rk || rk.startsWith('class_done_') || !rk.startsWith('class_')) return;
+          const c = parseInt(rk.replace('class_', ''), 10);
+          if(!(c >= 1 && c <= NUM_G3)) return;
+          if(hasClassDoneRow[c] || pendingDoneTimers[c]) return;
+          const dd = r.data || {};
+          if(dd.done){
+            hasClassDoneRow[c] = true;
+            if(!classDoneAt[c]) classDoneAt[c] = Number(dd.doneAt) || Date.now();
+            sbUpsertRow('class_done_' + c, { done: true, doneAt: classDoneAt[c] });
+          }
+        });
+      }
     }
     setCloudBadge('live', '🟢 실시간 연동');
     if(changed){
@@ -1435,14 +1517,23 @@ async function initCloudSync(){
           if(payload.eventType === 'DELETE'){
             const oldKey = payload.old && payload.old.room_key;
             if(oldKey && Date.now() - (lastLocalWriteAt[oldKey] || 0) > 2500){
-              if(oldKey.startsWith('class_')){
+              if(oldKey.startsWith('class_done_')){
+                const c = parseInt(oldKey.replace('class_done_', ''), 10);
+                if(c >= 1 && c <= NUM_G3){
+                  hasClassDoneRow[c] = false;
+                  classDone[c] = false;
+                  classDoneAt[c] = 0;
+                  autoSaveLocalOnly();
+                  if(curStep === 1){ renderG3Tabs(); if(curClass === c){ syncDefaultStep1SubModeFromDone(c); renderStudentList(); } }
+                }
+              } else if(oldKey.startsWith('class_')){
                 const c = parseInt(oldKey.replace('class_', ''), 10);
                 if(c >= 1 && c <= NUM_G3){
                   g3Data[c] = [];
-                  classDone[c] = false;
+                  if(!hasClassDoneRow[c]) classDone[c] = false;
                   ensureClassSlots(c);
                   autoSaveLocalOnly();
-                  if(curStep === 1){ renderG3Tabs(); if(curClass === c) renderStudentList(); }
+                  if(curStep === 1){ renderG3Tabs(); if(curClass === c){ syncDefaultStep1SubModeFromDone(c); renderStudentList(); } }
                 }
               } else if(oldKey.startsWith('g4_class_')){
                 const sym = oldKey.replace('g4_class_', '');
@@ -1500,6 +1591,8 @@ function confirmDeleteAllCloudData(){
           lastLocalWriteAt['class_' + i] = Date.now();
           g3Data[i] = [];
           classDone[i] = false;
+          classDoneAt[i] = 0;
+          hasClassDoneRow[i] = false;
           ensureClassSlots(i);
         }
         G4_SYMBOLS.forEach(s => g4Data[s] = []);
@@ -1527,6 +1620,7 @@ function loadSavedLocalData(){
         g3Data = parsed.g3Data;
         if(parsed.g4Data) g4Data = parsed.g4Data;
         if(parsed.classDone) classDone = parsed.classDone;
+        if(parsed.classDoneAt) classDoneAt = parsed.classDoneAt;
       }
     }
   } catch(e){}
@@ -1534,12 +1628,37 @@ function loadSavedLocalData(){
 
 /* ══ 3. 반 탭 렌더링 & 1~25번 출석부 슬롯 보장 ══ */
 let step1SubMode = 'roster'; // 'roster' or 'evaluate'
+// 하위 탭(1. 명단 입력 / 2. 특성 평가) 자동 선택 상태
+let step1SubModeUserPicked = false; // 사용자가 직접 하위 탭·출석부 수정을 누른 뒤에는 동기화로 강제 전환하지 않는다
+let step1SubModeAutoClass = null;   // 기본 하위 탭을 자동 적용한 반 번호
+
+function defaultStep1SubModeForClass(cls){
+  return classDone[cls] ? 'evaluate' : 'roster';
+}
+
+// 최초 로그인·새로고침·반 전환처럼 반에 새로 들어올 때:
+// 입력 완료(✅)된 반이면 '2. 특성 평가'부터, 아직 안 된 반이면 '1. 명단 입력'부터 연다.
+function applyDefaultStep1SubMode(cls){
+  step1SubMode = defaultStep1SubModeForClass(cls);
+  step1SubModeUserPicked = false;
+  step1SubModeAutoClass = cls;
+}
+
+// 원격 동기화로 완료 체크가 바뀌었을 때: 사용자가 직접 탭을 고르지 않았을 때만 기본 탭을 따라간다.
+function syncDefaultStep1SubModeFromDone(cls){
+  if(cls !== curClass) return false;
+  if(step1SubModeUserPicked) return false;
+  if(step1SubModeAutoClass !== cls) return false;
+  const want = defaultStep1SubModeForClass(cls);
+  if(step1SubMode === want) return false;
+  step1SubMode = want;
+  return true;
+}
 
 function setStep1SubMode(mode){
   step1SubMode = mode;
-  if(mode === 'evaluate'){
-    classDone[curClass] = false;
-  }
+  step1SubModeUserPicked = true;   // 수동 선택: 이후 동기화로 강제 전환하지 않는다
+  // ※ 완료 체크(classDone)는 여기서 절대 건드리지 않는다. (완료 해제는 '수정하기' 버튼으로만)
   renderStudentList();
   autoSaveLocal(curClass);
 }
@@ -1560,7 +1679,22 @@ function ensureClassSlots(c){
 }
 
 let classDone = {};
+// 반별 '입력 완료' 변경 시각(ms). 완료 상태는 전용 클라우드 행(class_done_N)과 이 시각으로 관리해
+// 명단 저장·다른 반 편집·동기화·3초 폴링이 완료 체크를 풀지 못하게 한다.
+let classDoneAt = {};
+let hasClassDoneRow = {};   // 클라우드에 class_done_N 행이 있는 반(있으면 class_N.done 플래그는 완료 상태를 바꾸지 못함)
+const pendingDoneTimers = {};
 let myHomeroomClass = 1;
+
+// '입력 완료' 상태를 바꾸는 유일한 통로: 사용자가 '입력 완료'·'수정하기' 버튼을 직접 눌렀을 때만 호출한다.
+function setClassDoneState(cls, done){
+  if(!cls) return;
+  classDone[cls] = !!done;
+  classDoneAt[cls] = Date.now();
+  autoSaveLocalOnly();
+  scheduleCloudSaveDone(cls);
+  scheduleCloudSaveClass(cls);
+}
 
 function toggleCurrentClassDone(){
   if(myHomeroomClass && curClass !== myHomeroomClass){
@@ -1575,18 +1709,21 @@ function toggleCurrentClassDone(){
 
 function doToggleCurrentClassDone(){
   if(step1SubMode === 'roster'){
+    // 명단을 다 적은 뒤 특성 평가로 넘어가는 버튼: 완료 체크는 그대로 둔다.
     step1SubMode = 'evaluate';
-    classDone[curClass] = false;
+    step1SubModeUserPicked = true;
+    step1SubModeAutoClass = curClass;
     renderG3Tabs();
     renderStudentList();
-    autoSaveLocal(curClass);
     showToast(`${curClass}반 특성 평가 화면으로 이동했습니다.`);
     return;
   }
-  classDone[curClass] = !classDone[curClass];
+  // '입력 완료' ↔ '수정하기' 토글: 사용자가 이 버튼을 직접 눌렀을 때만 완료 체크가 바뀐다.
+  step1SubModeUserPicked = true;
+  step1SubModeAutoClass = curClass;
+  setClassDoneState(curClass, !classDone[curClass]);
   renderG3Tabs();
   renderStudentList();
-  autoSaveLocal(curClass);
   if(classDone[curClass]){
     showToast(`${curClass}반 입력 완료! 입력된 학생만 깔끔하게 표시합니다.`);
   } else {
@@ -1606,7 +1743,12 @@ function renderG3Tabs(scrollTab = false){
     const tab = document.createElement('div');
     tab.className = 'c-tab' + (i === curClass ? ' active' : '');
     tab.setAttribute('data-class', String(i));
-    tab.onclick = () => { curClass = i; renderG3Tabs(true); renderStudentList(); };
+    tab.onclick = () => {
+      curClass = i;
+      applyDefaultStep1SubMode(curClass);   // 완료(✅)된 반이면 '2. 특성 평가'부터, 미완료 반이면 '1. 명단 입력'부터
+      renderG3Tabs(true);
+      renderStudentList();
+    };
     tab.innerHTML = `<span>${i}반${isDone ? ' ✅' : ''}</span><span class="cnt">${list.length}명 (남${m}·여${f})</span>`;
     wrap.appendChild(tab);
     if(scrollTab && i === curClass){
@@ -2572,6 +2714,8 @@ function doFillMockData(){
 
   for(let c=1; c<=NUM_G3; c++) ensureClassSlots(c);
   step1SubMode = 'evaluate';
+  step1SubModeUserPicked = true;
+  step1SubModeAutoClass = curClass;
   renderG3Tabs();
   renderStudentList();
   autoSaveLocal(curClass);
@@ -4375,6 +4519,7 @@ function applyClassRestore(cls, rawList, rawDone, sourceCls){
   }
   g3Data[cls] = list;
   classDone[cls] = !!rawDone;
+  classDoneAt[cls] = Date.now();
   ensureClassSlots(cls);
   g3Data[cls].sort((a, b) => (a.num || 999) - (b.num || 999));
   return list.length;
@@ -4399,7 +4544,10 @@ function countNamedIn(rawList){
 function pushRestoredClassToCloud(cls){
   const rk = 'class_' + cls;
   lastLocalWriteAt[rk] = Date.now();
-  sbUpsertRow(rk, { list: g3Data[cls] || [], done: !!classDone[cls], updatedAt: Date.now() });
+  lastLocalWriteAt['class_done_' + cls] = Date.now();
+  hasClassDoneRow[cls] = true;
+  sbUpsertRow('class_done_' + cls, { done: !!classDone[cls], doneAt: classDoneAt[cls] || Date.now() });
+  sbUpsertRow(rk, { list: g3Data[cls] || [], done: !!classDone[cls], doneAt: classDoneAt[cls] || 0, updatedAt: Date.now() });
 }
 
 function pushRestoredG4ToCloud(){
@@ -4442,6 +4590,7 @@ function runRestoreClass(cls){
   pushRestoredClassToCloud(cls);
   closeRestoreModal();
   curClass = cls;
+  applyDefaultStep1SubMode(curClass);
   refreshAfterRestore();
   const g = backupGenderCount(namedStudentsOf(cls));
   showToast(`✅ ${cls}반 복원 완료\n학생 ${count}명(남 ${g.male}·여 ${g.female}) · 클라우드에도 저장했습니다.`, 4500);
@@ -4503,6 +4652,7 @@ function tryLoginGate(){
     errBox.style.display = 'none';
     curClass = selectedGateClass;
     myHomeroomClass = curClass;
+    applyDefaultStep1SubMode(curClass);   // 완료(✅)된 반이면 '2. 특성 평가'부터 연다
     document.getElementById('loginGate').style.display = 'none';
     document.getElementById('currentTeacherBadge').textContent = `🏫 ${curClass}반 담임`;
     try { sessionStorage.setItem('class_placement_auth', JSON.stringify({ authed: true, cls: curClass })); } catch(e){}
@@ -4538,6 +4688,7 @@ function openClassSwitchModal(){
     btn.onclick = () => {
       curClass = i;
       myHomeroomClass = curClass;
+      applyDefaultStep1SubMode(curClass);
       document.getElementById('currentTeacherBadge').textContent = `🏫 ${curClass}반 담임`;
       
       closeClassSwitchModal();
@@ -4593,6 +4744,7 @@ function initAppAuth(){
     curClass = savedAuth.cls || 1;
     myHomeroomClass = curClass;
     selectedGateClass = curClass;
+    applyDefaultStep1SubMode(curClass);   // 새로고침 후에도 완료(✅)된 반은 '2. 특성 평가'부터
     document.getElementById('loginGate').style.display = 'none';
     document.getElementById('currentTeacherBadge').textContent = `🏫 ${curClass}반 담임`;
     initCloudSync();
@@ -4638,11 +4790,13 @@ function initAppAuth(){
     if(curStep === 1){
       if(dx < 0 && curClass < NUM_G3){
         curClass++;
+        applyDefaultStep1SubMode(curClass);
         renderG3Tabs();
         renderStudentList();
         showToast(`${curClass}반`, 900);
       } else if(dx > 0 && curClass > 1){
         curClass--;
+        applyDefaultStep1SubMode(curClass);
         renderG3Tabs();
         renderStudentList();
         showToast(`${curClass}반`, 900);
@@ -4667,6 +4821,7 @@ function initAppAuth(){
 // 초기화
 initAppAuth();
 for(let i=1; i<=NUM_G3; i++) ensureClassSlots(i);
+applyDefaultStep1SubMode(curClass);
 renderG3Tabs();
 renderStudentList();
 </script>

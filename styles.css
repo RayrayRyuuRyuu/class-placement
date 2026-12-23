@@ -471,8 +471,19 @@ table.origin-table td.warn-high { background: #fef3c7; color: #b45309; font-weig
 #gatePwInput {
   width: 100%; padding: 11px 14px; font-size: 16px; border: 1.5px solid #cbd5e1; border-radius: 10px;
   letter-spacing: 3px; text-align: center; font-weight: 800; outline: none; transition: border 0.15s;
+  -webkit-text-security: disc; text-security: disc;
 }
+#gatePwInput::placeholder { -webkit-text-security: none; text-security: none; letter-spacing: normal; }
 #gatePwInput:focus { border-color: var(--pri); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
+.gate-remember {
+  display: flex; align-items: center; gap: 7px; justify-content: flex-start;
+  font-size: 12.5px; font-weight: 700; color: #334155;
+  margin: -6px 0 14px; cursor: pointer; user-select: none;
+}
+.gate-remember input[type="checkbox"] {
+  width: 17px; height: 17px; margin: 0; cursor: pointer; accent-color: var(--pri); flex: none;
+}
+.gate-remember small { font-weight: 600; color: #64748b; }
 .gate-submit-btn {
   width: 100%; padding: 12px; font-size: 15px; font-weight: 900; border-radius: 10px; margin-top: 4px;
 }

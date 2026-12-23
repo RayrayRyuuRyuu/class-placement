@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>학급 반편성 프로그램</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="styles.css?v=20261224">
+<link rel="stylesheet" href="styles.css?v=20261224b">
 </head>
 <body>
 
@@ -23,8 +23,13 @@
 
     <div class="gate-field">
       <label>비밀번호 입력</label>
-      <input type="password" id="gatePwInput" placeholder="비밀번호 4자리" maxlength="10" autocomplete="off" onkeydown="if(event.key==='Enter') tryLoginGate()">
+      <input type="text" id="gatePwInput" placeholder="비밀번호 4자리" maxlength="10" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" onkeydown="if(event.key==='Enter') tryLoginGate()">
     </div>
+
+    <label class="gate-remember" for="gateRemember">
+      <input type="checkbox" id="gateRemember" autocomplete="off">
+      <span>이 기기에서 자동 로그인 <small>(개인 폰·PC용)</small></span>
+    </label>
 
     <button class="btn pri gate-submit-btn" onclick="tryLoginGate()">
       🔓 내 담당 학급으로 입장하기
@@ -50,6 +55,7 @@
     <span class="user-badge" id="currentTeacherBadge" style="background:#eff6ff; color:#1d4ed8; font-size:12px; font-weight:800; padding:4px 9px; border-radius:6px; border:1px solid #bfdbfe;">🏫 1반 담임</span>
     <button class="btn" style="padding:4px 9px; font-size:12px;" onclick="openBackupCenter()">💾 백업</button>
     <button class="btn" style="padding:4px 9px; font-size:12px;" onclick="openClassSwitchModal()">🔄 반 변경</button>
+    <button class="btn" style="padding:4px 9px; font-size:12px;" onclick="logoutGate()" title="로그아웃하면 이 기기의 자동 로그인도 해제됩니다">🔒 로그아웃</button>
   </div>
 </header>
 
@@ -316,7 +322,7 @@
 <script defer src="js/state.js?v=20261224"></script>
 <script defer src="js/ui.js?v=20261224"></script>
 <script defer src="js/assign.js?v=20261224"></script>
-<script defer src="js/app.js?v=20261224"></script>
+<script defer src="js/app.js?v=20261224b"></script>
 
 </body>
 </html>

@@ -720,6 +720,45 @@ function runRestoreAll(){
 const GATE_PW = '5630';
 let selectedGateClass = 1;
 
+/* 자동 로그인 기억(선택) — 비밀번호 원문은 NEVER 저장, 반 번호와 시각·비번 버전 태그만 저장 */
+const GATE_REMEMBER_KEY = 'class_placement_remember';
+function gatePwTag(pw){
+  // 비밀번호에서 뽑은 비가역 태그(FNV-1a 32bit ×2) — 비번이 바뀌는 버전이면 자동 로그인을 무효화한다
+  const s = 'cp-gate-v1:' + String(pw || '');
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for(let i=0;i<s.length;i++){
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 + c, 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+function getRememberedAuth(){
+  try {
+    const raw = localStorage.getItem(GATE_REMEMBER_KEY);
+    if(!raw) return null;
+    const obj = JSON.parse(raw);
+    if(!obj || obj.rememberAuth !== '1') return null;
+    if(obj.pwTag !== gatePwTag(GATE_PW)) return null;   // 비번 버전 태그가 다르면 폐기
+    const cls = Number(obj.rememberClass);
+    if(!Number.isInteger(cls) || cls < 1 || cls > NUM_G3) return null;
+    return { cls: cls, at: Number(obj.rememberAt) || 0 };
+  } catch(e){ return null; }
+}
+function saveRememberedAuth(cls){
+  try {
+    localStorage.setItem(GATE_REMEMBER_KEY, JSON.stringify({
+      rememberAuth: '1',
+      rememberClass: String(cls),
+      rememberAt: Date.now(),
+      pwTag: gatePwTag(GATE_PW)
+    }));
+  } catch(e){}
+}
+function clearRememberedAuth(){
+  try { localStorage.removeItem(GATE_REMEMBER_KEY); } catch(e){}
+}
+
 function renderGateClasses(){
   const grid = document.getElementById('gateClassPicker');
   if(!grid) return;
@@ -749,6 +788,10 @@ function tryLoginGate(){
     document.getElementById('loginGate').style.display = 'none';
     document.getElementById('currentTeacherBadge').textContent = `🏫 ${curClass}반 담임`;
     try { sessionStorage.setItem('class_placement_auth', JSON.stringify({ authed: true, cls: curClass })); } catch(e){}
+    // '이 기기에서 자동 로그인' 체크 시에만 반 번호를 기억(비번 원문은 저장 안 함). 꺼져 있으면 기존 기억도 해제
+    const rememberBox = document.getElementById('gateRemember');
+    if(rememberBox && rememberBox.checked) saveRememberedAuth(curClass);
+    else clearRememberedAuth();
 
     // 다른 기기와 함께 쓰는 자료이므로, 화면을 그리기 전에 서버 최신 자료 동기화를 먼저 시작한다.
     // (기기에 남아 있던 옛 자료가 서버를 덮어쓰지 않도록 initCloudSync가 첫 로드를 마칠 때까지 저장을 보류)
@@ -766,9 +809,19 @@ function tryLoginGate(){
 }
 
 
-function lockScreen(){
+function logoutGate(){
+  // 로그아웃 = 자동 로그인 기억도 함께 해제하고 게이트로 복귀
+  clearRememberedAuth();
+  try { sessionStorage.removeItem('class_placement_auth'); } catch(e){}
   try { sessionStorage.removeItem('class_assign_auth'); } catch(e){}
   showLoginGate(true);
+  const remBox = document.getElementById('gateRemember');
+  if(remBox) remBox.checked = false;
+  showToast('🔒 로그아웃했습니다. 이 기기의 자동 로그인도 해제됩니다.');
+}
+
+function lockScreen(){
+  logoutGate();
 }
 
 function openClassSwitchModal(){
@@ -783,6 +836,9 @@ function openClassSwitchModal(){
       myHomeroomClass = curClass;
       applyDefaultStep1SubMode(curClass);
       document.getElementById('currentTeacherBadge').textContent = `🏫 ${curClass}반 담임`;
+      try { sessionStorage.setItem('class_placement_auth', JSON.stringify({ authed: true, cls: curClass })); } catch(e){}
+      // 자동 로그인이 켜져 있으면 이 기기의 기억된 반도 함께 바꾼다(로그아웃하면 해제)
+      if(getRememberedAuth()) saveRememberedAuth(curClass);
       
       closeClassSwitchModal();
       goStep(1);
@@ -805,6 +861,8 @@ function showLoginGate(isSwitch){
   }
   renderGateClasses();
   document.getElementById('gatePwInput').value = '';
+  const remBox = document.getElementById('gateRemember');
+  if(remBox) remBox.checked = false;
   document.getElementById('gateError').style.display = 'none';
   document.getElementById('loginGate').style.display = 'flex';
   setTimeout(() => document.getElementById('gatePwInput').focus(), 100);
@@ -841,9 +899,23 @@ function initAppAuth(){
     document.getElementById('loginGate').style.display = 'none';
     document.getElementById('currentTeacherBadge').textContent = `🏫 ${curClass}반 담임`;
     initCloudSync();
+  } else if(getRememberedAuth()){
+    // 이 기기에서 자동 로그인을 켜 둔 경우: 게이트 없이 기억된 반으로 바로 입장
+    const rem = getRememberedAuth();
+    curClass = rem.cls;
+    myHomeroomClass = curClass;
+    selectedGateClass = curClass;
+    applyDefaultStep1SubMode(curClass);   // 완료(✅)된 반이면 '2. 특성 평가'부터
+    document.getElementById('loginGate').style.display = 'none';
+    document.getElementById('currentTeacherBadge').textContent = `🏫 ${curClass}반 담임`;
+    try { sessionStorage.setItem('class_placement_auth', JSON.stringify({ authed: true, cls: curClass })); } catch(e){}
+    initCloudSync();
+    showToast(`🔓 자동 로그인 · ${curClass}반으로 입장했습니다.`);
   } else {
     // 앱/브라우저를 아예 껐다가 새로 들어왔을 때: 비번 5630 입력창 띄우기
     try { sessionStorage.removeItem('class_placement_auth'); } catch(e){}
+    const remBox = document.getElementById('gateRemember');
+    if(remBox) remBox.checked = false;
     document.getElementById('loginGate').style.display = 'flex';
     document.getElementById('gatePwInput').value = '';
     document.getElementById('gateError').style.display = 'none';

@@ -76,14 +76,15 @@ function goStep(step){
 }
 
 
-/* ══ 로컬 저장 + Supabase 실시간 동기화 ══
-   - 비밀번호 게이트는 app.js에서 SHA-256 해시로 확인하고, 서버 통신은 공개(anon) 키로 한다.
-     (서버 RLS/Auth 잠금은 적용하지 않았다 — URL·키를 아는 외부인의 직접 조회는 막지 못한다.)
+/* ══ 로컬 저장 + Supabase 로그인·실시간 동기화 ══
+   - 로그인(Supabase Auth)한 선생님만 서버 자료를 읽고 쓸 수 있다. (서버 쪽 잠금은 supabase-setup.sql)
    - 저장에 실패한 내용은 '저장 대기'로 남겨 두고, 성공할 때까지 다시 시도한다.
    - 저장할 때마다 서버의 최신 자료와 학생·항목 단위로 합쳐, 동시에 고쳐도 서로 덮어쓰지 않는다. */
 const SB_URL = 'https://qnvtnbeoqnbykwmqlasp.supabase.co';
-const SB_KEY = 'sb_publishable_g6ueqIKFG3WiRBcqoHUvYg_YDoqb9tQ';   // 공개용 키(anon)
+const SB_KEY = 'sb_publishable_g6ueqIKFG3WiRBcqoHUvYg_YDoqb9tQ';   // 공개용 키(코드에 있어도 되는 키)
 const SB_TABLE = 'class_placement_state';
+// Supabase에 만들어 둔 공용 교사 계정의 이메일. 비밀번호는 절대 코드에 적지 않는다.
+const AUTH_EMAIL = 'class_t@example.com';
 
 const LOCAL_KEY = 'class_placement_db_v1';
 const SYNC_KEY = 'class_placement_sync_v2';
@@ -315,18 +316,47 @@ function clearAllLocalData(){
 }
 
 /* ── 서버 통신 ── */
-// 공개(anon) 키만 사용한다. (Supabase Auth 로그인 없음)
+// '자동 로그인'을 켠 기기만 로그인 정보를 계속 보관하고, 아니면 탭을 닫을 때 사라진다.
+const authStorage = {
+  getItem(k){ try { return sessionStorage.getItem(k) || localStorage.getItem(k); } catch(e){ return null; } },
+  setItem(k, v){
+    try {
+      const keep = !!getRememberedAuth();
+      (keep ? localStorage : sessionStorage).setItem(k, v);
+      (keep ? sessionStorage : localStorage).removeItem(k);
+    } catch(e){}
+  },
+  removeItem(k){ try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch(e){} }
+};
+
 function getSbClient(){
   if(!sbClient && window.supabase && window.supabase.createClient){
-    sbClient = window.supabase.createClient(SB_URL, SB_KEY);
+    sbClient = window.supabase.createClient(SB_URL, SB_KEY, {
+      auth: { storage: authStorage, storageKey: 'class_placement_session', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
+    });
+    // 로그인이 만료되거나 취소되면 다시 로그인 창을 띄운다(저장 대기 내용은 기기에 남아 있음)
+    sbClient.auth.onAuthStateChange((ev) => {
+      if(ev !== 'SIGNED_OUT') return;
+      document.getElementById('loginGate').style.display = 'flex';
+      showGateError('로그인이 끝났습니다. 비밀번호를 다시 입력해 주세요.');
+    });
   }
   return sbClient;
 }
 
+async function getAuthSession(){
+  const c = getSbClient();
+  if(!c) return null;
+  const { data } = await c.auth.getSession();
+  return (data && data.session) || null;
+}
+
 async function sbFetch(query, opts = {}){
+  const session = await getAuthSession();
+  if(!session) throw new Error('로그인이 필요합니다');
   const res = await fetch(`${SB_URL}/rest/v1/${SB_TABLE}${query}`, Object.assign({}, opts, {
     cache: 'no-store',
-    headers: Object.assign({ 'apikey': SB_KEY, 'Content-Type': 'application/json' }, opts.headers || {})
+    headers: Object.assign({ 'apikey': SB_KEY, 'Authorization': 'Bearer ' + session.access_token, 'Content-Type': 'application/json' }, opts.headers || {})
   }));
   if(!res.ok && res.status !== 409) throw new Error('HTTP ' + res.status);
   return res;

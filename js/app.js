@@ -677,99 +677,20 @@ function runRestoreAll(){
   showToast(`✅ 전체 복원 완료\n학생 ${total}명 · 2단계 배정 ${countAssignedNow()}명을 파일 내용으로 덮어썼습니다.`, 5000);
 }
 
-/* ══ 17. 초기 로그인 게이트 (비밀번호 해시 검증 & 반 선택) ══
-   비밀번호는 소스에 평문으로 두지 않는다. salt를 붙인 문자열의 SHA-256 해시와 비교한다.
-   HTTPS/localhost에서는 Web Crypto(crypto.subtle)를 쓰고, http 환경에서는 같은 알고리즘의 순수 JS 구현을 쓴다. */
-const GATE_SALT = 'class-placement-gate:v1:';
-const GATE_PW_HASH = '70aa076e8742b9eede125a7ef42c39198f1977d91957d3b72bd8645d9b4c5aa4';
+/* ══ 17. 로그인 게이트 (Supabase 로그인 & 반 선택) ══
+   비밀번호 확인은 서버가 한다. 코드에는 비밀번호를 적지 않는다. */
 let selectedGateClass = 1;
 
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-]);
-
-// crypto.subtle을 못 쓰는 http 환경용 순수 JS SHA-256
-function sha256HexFallback(text){
-  const s = String(text);
-  let bytes;
-  if(typeof TextEncoder !== 'undefined'){
-    bytes = new TextEncoder().encode(s);
-  } else {
-    const u = unescape(encodeURIComponent(s));
-    bytes = new Uint8Array(u.length);
-    for(let i=0; i<u.length; i++) bytes[i] = u.charCodeAt(i);
-  }
-  const l = bytes.length;
-  const total = ((l + 1 + 8 + 63) >> 6) << 6;
-  const msg = new Uint8Array(total);
-  msg.set(bytes);
-  msg[l] = 0x80;
-  const bits = l * 8;
-  const dv = new DataView(msg.buffer);
-  dv.setUint32(total - 8, Math.floor(bits / 0x100000000), false);
-  dv.setUint32(total - 4, bits >>> 0, false);
-  const H = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
-  const w = new Uint32Array(64);
-  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
-  for(let off = 0; off < total; off += 64){
-    for(let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
-    for(let i = 16; i < 64; i++){
-      const s0 = rotr(w[i-15], 7) ^ rotr(w[i-15], 18) ^ (w[i-15] >>> 3);
-      const s1 = rotr(w[i-2], 17) ^ rotr(w[i-2], 19) ^ (w[i-2] >>> 10);
-      w[i] = (w[i-16] + s0 + w[i-7] + s1) >>> 0;
-    }
-    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
-    for(let i = 0; i < 64; i++){
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ ((~e) & g);
-      const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const t2 = (S0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + t1) >>> 0;
-      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
-    }
-    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
-    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
-  }
-  return Array.from(H).map(x => x.toString(16).padStart(8, '0')).join('');
-}
-
-async function sha256Hex(text){
-  try{
-    if(window.crypto && window.crypto.subtle && window.crypto.subtle.digest){
-      const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
-      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-    }
-  } catch(e){}
-  return sha256HexFallback(text);
-}
-
-// 자동 로그인을 켠 기기: 반 번호만 기억한다(비밀번호 원문은 저장하지 않음. 해시 앞부분 태그로 비번 변경 시 무효화)
+// 자동 로그인을 켠 기기: 반 번호만 기억한다(로그인 정보는 authStorage가 보관)
 const GATE_REMEMBER_KEY = 'class_placement_remember_v2';
 function getRememberedAuth(){
-  try{
-    const raw = localStorage.getItem(GATE_REMEMBER_KEY);
-    if(!raw) return null;
-    const obj = JSON.parse(raw);
-    if(!obj || obj.tag !== GATE_PW_HASH.slice(0, 16)) return null;
-    const cls = Number(obj.cls);
-    return (Number.isInteger(cls) && cls >= 1 && cls <= NUM_G3) ? { cls: cls } : null;
+  try {
+    const cls = Number(localStorage.getItem(GATE_REMEMBER_KEY));
+    return (Number.isInteger(cls) && cls >= 1 && cls <= NUM_G3) ? { cls } : null;
   } catch(e){ return null; }
 }
-function saveRememberedAuth(cls){
-  try{
-    localStorage.setItem(GATE_REMEMBER_KEY, JSON.stringify({ cls: String(cls), tag: GATE_PW_HASH.slice(0, 16), at: Date.now() }));
-  } catch(e){}
-}
-function clearRememberedAuth(){ try{ localStorage.removeItem(GATE_REMEMBER_KEY); } catch(e){} }
+function saveRememberedAuth(cls){ try { localStorage.setItem(GATE_REMEMBER_KEY, String(cls)); } catch(e){} }
+function clearRememberedAuth(){ try { localStorage.removeItem(GATE_REMEMBER_KEY); } catch(e){} }
 
 function renderGateClasses(){
   const grid = document.getElementById('gateClassPicker');
@@ -789,7 +710,6 @@ function renderGateClasses(){
 
 function showGateError(msg){
   const errBox = document.getElementById('gateError');
-  if(!errBox) return;
   errBox.textContent = msg;
   errBox.style.display = msg ? 'block' : 'none';
 }
@@ -798,32 +718,35 @@ let gateBusy = false;
 async function tryLoginGate(){
   if(gateBusy) return;
   const pwInput = document.getElementById('gatePwInput');
-  const val = (pwInput.value || '').trim();
-  if(!val){ showGateError('비밀번호를 입력해 주세요.'); pwInput.focus(); return; }
+  const pw = pwInput.value || '';
+  if(!pw){ showGateError('비밀번호를 입력해 주세요.'); pwInput.focus(); return; }
+  const client = getSbClient();
+  if(!client){ showGateError('로그인 기능을 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.'); return; }
 
   gateBusy = true;
-  try {
-    const h = await sha256Hex(GATE_SALT + val);
-    if(h !== GATE_PW_HASH){
-      showGateError('비밀번호가 올바르지 않습니다. 다시 입력해 주세요.');
-      pwInput.value = '';
-      pwInput.focus();
-      return;
-    }
-    showGateError('');
+  showGateError('');
+  // 로그인 정보 보관 위치를 정하기 위해 로그인 전에 먼저 기억 여부를 저장한다
+  if(document.getElementById('gateRemember').checked) saveRememberedAuth(selectedGateClass);
+  else clearRememberedAuth();
+  let error = null;
+  try { error = (await client.auth.signInWithPassword({ email: AUTH_EMAIL, password: pw })).error; }
+  catch(e){ error = e; }
+  gateBusy = false;
+  if(error){
+    clearRememberedAuth();
+    if(error.status === 429) showGateError('시도가 너무 많습니다. 잠시 후 다시 입력해 주세요.');
+    else if(error.status === 400) showGateError('비밀번호가 올바르지 않습니다. 다시 입력해 주세요.');
+    else showGateError('서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.');
     pwInput.value = '';
-    // '이 기기에서 자동 로그인' 체크 시에만 반 번호를 기억(비번 원문은 저장 안 함). 꺼져 있으면 기존 기억도 해제
-    const rememberBox = document.getElementById('gateRemember');
-    if(rememberBox && rememberBox.checked) saveRememberedAuth(selectedGateClass);
-    else clearRememberedAuth();
-    enterClass(selectedGateClass);
-    showToast(`환영합니다! ${curClass}반 화면으로 입장했습니다.`);
-  } finally {
-    gateBusy = false;
+    pwInput.focus();
+    return;
   }
+  pwInput.value = '';
+  enterClass(selectedGateClass);
+  showToast(`환영합니다! ${curClass}반 화면으로 입장했습니다.`);
 }
 
-// 비밀번호가 확인된 뒤에만 기기에 저장된 명단을 불러와 화면에 그린다
+// 로그인이 확인된 뒤에만 기기에 저장된 명단을 불러와 화면에 그린다
 function enterClass(cls){
   snapshotLocalBeforeSync();   // 동기화로 화면이 바뀌기 전, 이 기기의 자료를 한 벌 보관
   loadSavedLocalData();
@@ -849,10 +772,12 @@ async function logoutGate(){
   doLogout();
 }
 
-function doLogout(){
+async function doLogout(){
   cloudFailed = false;   // 이미 확인했으므로 나가기 경고를 다시 띄우지 않는다
   clearRememberedAuth();
   try { sessionStorage.removeItem('class_placement_auth'); } catch(e){}
+  try { await getSbClient().auth.signOut({ scope: 'local' }); } catch(e){}
+  authStorage.removeItem('class_placement_session');
   location.reload();   // 화면과 메모리에 남은 명단까지 비운다
 }
 
@@ -871,7 +796,7 @@ function openClassSwitchModal(){
       try { sessionStorage.setItem('class_placement_auth', JSON.stringify({ cls: curClass })); } catch(e){}
       // 자동 로그인이 켜져 있으면 이 기기의 기억된 반도 함께 바꾼다(로그아웃하면 해제)
       if(getRememberedAuth()) saveRememberedAuth(curClass);
-
+      
       closeClassSwitchModal();
       goStep(1);
       renderG3Tabs();
@@ -887,40 +812,28 @@ function closeClassSwitchModal(){
   document.getElementById('classSwitchModal').style.display = 'none';
 }
 
-function initAppAuth(){
+async function initAppAuth(){
   renderGateClasses();
   try { localStorage.removeItem('class_placement_remember'); } catch(e){}   // 예전 방식의 자동 로그인 정보 정리
 
-  // 새로고침(F5)이거나 자동 로그인을 켠 기기면 로그인 유지, 새로 연 경우에는 비밀번호를 다시 묻는다
+  // 새로고침이거나 자동 로그인을 켠 기기면 로그인 유지, 새로 연 경우에는 비밀번호를 다시 묻는다
   let isReload = false;
-  try {
-    const navEntries = performance.getEntriesByType('navigation');
-    if(navEntries && navEntries.length > 0){
-      isReload = (navEntries[0].type === 'reload');
-    } else if(performance.navigation){
-      isReload = (performance.navigation.type === 1);
-    }
-  } catch(e){}
+  try { isReload = performance.getEntriesByType('navigation')[0].type === 'reload'; } catch(e){}
   let savedCls = 0;
   try { savedCls = Number(JSON.parse(sessionStorage.getItem('class_placement_auth')).cls) || 0; } catch(e){}
   const rem = getRememberedAuth();
-  const cls = (isReload && savedCls >= 1 && savedCls <= NUM_G3) ? savedCls : ((rem && rem.cls) || 0);
+  const cls = (isReload && savedCls) || (rem && rem.cls) || 0;
 
   if(cls){
-    enterClass(cls);
-    if(!isReload) showToast(`🔓 자동 로그인 · ${cls}반으로 입장했습니다.`);
-    return;
+    let session = null;
+    try { session = await getAuthSession(); } catch(e){}
+    if(session){ enterClass(cls); return; }
+    selectedGateClass = cls;
+    renderGateClasses();
+  } else {
+    authStorage.removeItem('class_placement_session');
   }
-  try { sessionStorage.removeItem('class_placement_auth'); } catch(e){}
-  const remBox = document.getElementById('gateRemember');
-  if(remBox) remBox.checked = false;
-  document.getElementById('loginGate').style.display = 'flex';
-  document.getElementById('gatePwInput').value = '';
-  showGateError('');
-  setTimeout(() => {
-    const inEl = document.getElementById('gatePwInput');
-    if(inEl) inEl.focus();
-  }, 100);
+  document.getElementById('gatePwInput').focus();
 }
 
 /* ══ 18. 모바일 좌우 스와이프 반 이동 ══ */

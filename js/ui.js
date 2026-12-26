@@ -29,8 +29,9 @@ function renderRosterView(){
   wrap.appendChild(grid);
 
   const actionRow = document.createElement('div');
-  actionRow.style.cssText = 'display:flex; justify-content:flex-end; margin:10px auto 0; max-width:560px;';
+  actionRow.style.cssText = 'display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin:10px auto 0; max-width:560px;';
   actionRow.innerHTML = `
+    <button class="btn" style="padding:9px 14px; font-weight:800; border-style:dashed;" onclick="openPasteModal()">📋 명렬표 붙여넣기</button>
     <button class="btn" style="padding:9px 14px; font-weight:800; border-style:dashed;" onclick="addRosterSlot()">＋ 번호 추가</button>
   `;
   wrap.appendChild(actionRow);
@@ -286,11 +287,11 @@ function createDoneRow(s, num){
 
   (s.splitWith || []).forEach(tId => {
     const t = findStudentById(tId);
-    if(t) badges.push(`<span class="rule-chip split">✂️${t.name || '미정'}(${t.g3Class})</span>`);
+    if(t) badges.push(`<span class="rule-chip split">✂️${esc(t.name || '미정')}(${t.g3Class})</span>`);
   });
   (s.joinWith || []).forEach(tId => {
     const t = findStudentById(tId);
-    if(t) badges.push(`<span class="rule-chip join">🤝${t.name || '미정'}(${t.g3Class})</span>`);
+    if(t) badges.push(`<span class="rule-chip join">🤝${esc(t.name || '미정')}(${t.g3Class})</span>`);
   });
   (s.memos || []).forEach(memo => {
     badges.push(`<span class="rule-chip memo">📝${esc(memo)}</span>`);
@@ -325,11 +326,11 @@ function createInputRow(s, num){
   const chips = [];
   (s.splitWith || []).forEach(tId => {
     const t = findStudentById(tId);
-    if(t) chips.push(`<span class="rule-chip split">✂️${t.name || '미정'}(${t.g3Class}) <span class="del" onclick="removeRule('${s.id}','${tId}','split')">✕</span></span>`);
+    if(t) chips.push(`<span class="rule-chip split">✂️${esc(t.name || '미정')}(${t.g3Class}) <span class="del" onclick="removeRule('${s.id}','${tId}','split')">✕</span></span>`);
   });
   (s.joinWith || []).forEach(tId => {
     const t = findStudentById(tId);
-    if(t) chips.push(`<span class="rule-chip join">🤝${t.name || '미정'}(${t.g3Class}) <span class="del" onclick="removeRule('${s.id}','${tId}','join')">✕</span></span>`);
+    if(t) chips.push(`<span class="rule-chip join">🤝${esc(t.name || '미정')}(${t.g3Class}) <span class="del" onclick="removeRule('${s.id}','${tId}','join')">✕</span></span>`);
   });
   (s.memos || []).forEach((memo, mIdx) => {
     chips.push(`<span class="rule-chip memo">📝${esc(memo)} <span class="del" onclick="removeMemo('${s.id}', ${mIdx})">✕</span></span>`);
@@ -412,12 +413,13 @@ function toggleGender(id){
 }
 
 
-let activeScoreStudent = null;
+let activeScoreId = null;
 let activeScoreKey = null;
 
 function openScorePopover(e, sId, key, maxVal){
   e.stopPropagation();
-  activeScoreStudent = findStudentById(sId);
+  const activeScoreStudent = findStudentById(sId);
+  activeScoreId = sId;
   activeScoreKey = key;
   if(!activeScoreStudent) return;
 
@@ -476,8 +478,10 @@ function openScorePopover(e, sId, key, maxVal){
 }
 
 function selectScoreValue(val){
-  if(activeScoreStudent && activeScoreKey){
-    activeScoreStudent[activeScoreKey] = val;
+  // 창이 떠 있는 동안 동기화됐을 수 있으므로 학생을 다시 찾는다
+  const s = findStudentById(activeScoreId);
+  if(s && activeScoreKey){
+    s[activeScoreKey] = val;
     closeScorePopover();
     renderStudentList();
     autoSaveLocal();
@@ -532,25 +536,31 @@ function addStudentRow(){
 function clearOrDeleteStudent(id){
   const s = findStudentById(id);
   if(!s) return;
-  const gender = s.gender;
-  const sameGenderList = g3Data[curClass].filter(x => x.gender === gender);
-  if(sameGenderList.length > 15){
-    g3Data[curClass] = g3Data[curClass].filter(x => x.id !== id);
-    for(let c=1; c<=NUM_G3; c++){
-      g3Data[c].forEach(st => {
+  // 다른 학생에게 걸려 있던 분반·합반 규칙과 배정도 함께 정리한다
+  const touched = new Set([curClass]);
+  for(let c=1; c<=NUM_G3; c++){
+    g3Data[c].forEach(st => {
+      if((st.splitWith || []).includes(id) || (st.joinWith || []).includes(id)){
         st.splitWith = (st.splitWith || []).filter(x => x !== id);
         st.joinWith = (st.joinWith || []).filter(x => x !== id);
-      });
-    }
+        touched.add(c);
+      }
+    });
+  }
+  if((s.num || 0) > 25){
+    g3Data[curClass] = g3Data[curClass].filter(x => x.id !== id);
   } else {
-    s.name = '';
+    s.name = ''; s.gender = '남';
     s.life = 0; s.agg = 0; s.study = 0;
+    delete s.baseScore;
     s.isSpec = false; s.isModel = false; s.isParent = false; s.isTrans = false;
     s.splitWith = []; s.joinWith = []; s.memos = [];
   }
+  if(g4Map[id]){ delete g4Map[id]; markDirty(G4_ROW); }
+  rebuildBoard();
   renderStudentList();
   renderG3Tabs();
-  autoSaveLocal();
+  touched.forEach(c => autoSaveLocal(c));
 }
 
 function clearCurrentClass(){
@@ -774,6 +784,11 @@ function saveRuleModal(){
   if(!s1 || !s2) return;
 
   const field = curRuleType === 'split' ? 'splitWith' : 'joinWith';
+  const other = curRuleType === 'split' ? 'joinWith' : 'splitWith';
+  if((s1[other] || []).includes(targetId)){
+    showToast(`⚠️ 두 학생에게 이미 ${curRuleType === 'split' ? '합반' : '분반'} 규칙이 있습니다. 먼저 그 규칙을 지워 주세요.`, 3500);
+    return;
+  }
   s1[field] = s1[field] || [];
   s2[field] = s2[field] || [];
 
@@ -842,29 +857,22 @@ function applyPastedStudents(){
   const text = document.getElementById('pasteInput').value.trim();
   if(!text) return;
 
-  const lines = text.split('\n');
+  const list = g3Data[curClass];
   let added = 0;
-
-  lines.forEach(line => {
-    let raw = line.trim();
+  text.split('\n').forEach(line => {
+    const raw = line.trim();
     if(!raw) return;
-    raw = raw.replace(/^\d+[\.\s\t]+/, '');
-    const tokens = raw.split(/[\s\t,]+/);
-    if(tokens.length >= 1){
-      const name = tokens[0].trim();
-      let gender = '남';
-      if(tokens.length >= 2){
-        const gToken = tokens[1].trim();
-        if(gToken === '여' || gToken === 'F' || gToken === '여자') gender = '여';
-      }
-      const id = 's_' + Date.now() + '_' + Math.random().toString(36).slice(2,5);
-      g3Data[curClass].push({
-        id, name, gender, g3Class: curClass,
-        life: 0, agg: 0, study: 0, isSpec: false, isModel: false, isParent: false, isTrans: false,
-        splitWith: [], joinWith: [], memos: []
-      });
-      added++;
-    }
+    const m = raw.match(/^(\d+)[.\s]+(.*)$/);
+    const wantNum = m ? Number(m[1]) : 0;
+    const tokens = (m ? m[2] : raw).split(/[\s,]+/).filter(Boolean);
+    if(!tokens.length) return;
+    const isBlank = s => !(s.name && s.name.trim());
+    // 적힌 번호의 빈 칸 → 첫 빈 칸 → 새 번호 순서로 채운다
+    let slot = list.find(s => wantNum && s.num === wantNum && isBlank(s)) || list.find(isBlank);
+    if(!slot){ addRosterSlot(); slot = list[list.length - 1]; }
+    slot.name = tokens[0];
+    slot.gender = ['여', '여자', 'F', 'f'].includes(tokens[1]) ? '여' : '남';
+    added++;
   });
 
   closePasteModal();

@@ -31,14 +31,28 @@ function confirmAndRunAutoAssign(){
     showToast('입력된 학생이 없습니다. [1. 현재]에서 이름을 먼저 입력해 주세요!');
     return;
   }
-  const hasExisting = G4_SYMBOLS.some(sym => (g4Data[sym] || []).length > 0);
+  const hasExisting = hasExistingBoard();
   if(hasExisting){
-    showConfirm('기존에 배정되거나 수동으로 조정한 내역이 초기화되고<br>최적화 배정을 새로 실행합니다. 진행할까요?', () => {
-      runAutoAssign(true);
-    });
+    const msg = '⚠️ 이미 배정된 반이 있습니다!\n다시 자동 배정하면 지금까지 수동으로 바꾼 내용이 모두 초기화됩니다.\n정말 다시 배정할까요?';
+    if(!window.confirm(msg)){ renderBoard(); return; }
+    runAutoAssign(true);
   } else {
     runAutoAssign(true);
   }
+}
+
+// 이미 배정된 학생이 한 명이라도 있는지 (있으면 큰 자동배정 버튼은 숨기고 맨 아래 작은 '다시 배정'만 둔다)
+function hasExistingBoard(){
+  return G4_SYMBOLS.some(sym => (g4Data[sym] || []).some(s => s && s.name && String(s.name).trim().length > 0));
+}
+
+// 2. 반배정 상단 자동배정 버튼 · 맨 아래 '다시 배정' 표시를 배정 상태에 맞춘다
+function syncBoardAutoAssignUi(){
+  const has = hasExistingBoard();
+  const top = document.getElementById('boardAutoAssignWrap');
+  if(top) top.style.display = has ? 'none' : 'flex';
+  const foot = document.getElementById('reassignFoot');
+  if(foot) foot.style.display = has ? 'block' : 'none';
 }
 
 function runAutoAssign(notify = false){
@@ -304,6 +318,7 @@ function executeSwap(s1, s2, c1, c2){
 
 /* ══ 12-b. 맞교환 추천 모드 (⇄) ══ */
 let swapRecSource = null;          // '바꿀 학생' id (null이면 모드 꺼짐)
+let moveSource = null;             // 한 방향 이동(→) 대상 학생 id (대상 선택 모달이 열려 있을 때)
 let swapRecSet = new Set();        // 초록색 추천 학생 id
 let swapRecNearSet = new Set();    // 맞교환은 가능하지만 모범 여부가 다른 근접 후보
 let lastAutoSwapAt = 0;            // 모바일 터치 직후 click 중복 처리 방지
@@ -474,6 +489,101 @@ function confirmSwapRecommend(targetId){
   showToast(`${src.name} ↔ ${tgt.name} 맞교환 완료`, 2600);
 }
 
+/* ══ 12-c. 한 방향 반이동(→) — 한 학생만 다른 반으로 옮기기 ══ */
+function renderMovePicker(){
+  const modal = document.getElementById('movePickerModal');
+  const body = document.getElementById('movePickerBody');
+  if(!modal || !body) return;
+  const s = moveSource ? findStudentById(moveSource) : null;
+  const cur = s ? findG4ClassOf(s.id) : null;
+  if(!s || !cur){ closeMovePicker(); return; }
+  const countActive = sym => (g4Data[sym] || []).filter(x => !x.isTrans).length;
+  const btns = G4_SYMBOLS.map(sym => {
+    const cnt = countActive(sym);
+    const isCur = sym === cur;
+    return `<button type="button" class="mp-class-btn${isCur ? ' cur' : ''}" ${isCur ? 'disabled' : ''} onclick="pickMoveTarget('${sym}')" title="${isCur ? '현재 담긴 반' : sym + '반으로 이동'}"><span class="mp-sym">${sym}</span><span class="mp-cnt">(${cnt})</span></button>`;
+  }).join('');
+  body.innerHTML = `
+    <div class="mp-student">
+      <span class="mp-old">3-${s.g3Class}${s.num ? '-' + s.num : ''}</span>
+      <b class="mp-name">${esc(s.name)}</b>
+      <span class="mp-cur-tag">현재 ${cur}반</span>
+    </div>
+    <p class="mp-desc">이 학생 한 명만 옮길 반을 고르세요. <span>(맞교환 없이 한 방향 이동)</span></p>
+    <div class="mp-grid">${btns}</div>
+    <div class="mp-foot"><button type="button" class="btn" onclick="closeMovePicker()">취소</button></div>
+  `;
+  modal.style.display = 'flex';
+}
+
+function openMovePicker(ev, sId){
+  if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+  const s = findStudentById(sId);
+  if(!s) return;
+  if(s.isTrans){ showToast('✈️ 전학 예정 학생은 다른 반으로 이동할 수 없어요.', 2400); return; }
+  if(curStep !== 2 || viewMode !== '4th'){ showToast('2. 반배정 보드에서만 반 이동을 할 수 있어요.', 2400); return; }
+  const pop = document.getElementById('dotPopover');
+  if(pop) pop.style.display = 'none';
+  if(swapRecSource || tapSwapSource){ swapRecSource = null; tapSwapSource = null; renderBoard(); }
+  moveSource = sId;
+  renderMovePicker();
+}
+
+function closeMovePicker(){
+  moveSource = null;
+  const modal = document.getElementById('movePickerModal');
+  if(modal) modal.style.display = 'none';
+}
+
+// 이동 전에 실제 배치로 계산한 경고 목록 (분반·합반·동명이인 충돌 — 이 학생이 걸린 것만)
+function getMoveWarnings(s, srcClass, tgtClass){
+  const w = [];
+  const backup1 = g4Data[srcClass], backup2 = g4Data[tgtClass];
+  g4Data[srcClass] = backup1.filter(x => x.id !== s.id);
+  g4Data[tgtClass] = backup2.concat([s]);
+  let confs = [];
+  try{
+    confs = getConflicts().filter(c => c.s1.id === s.id || c.s2.id === s.id);
+  } finally {
+    g4Data[srcClass] = backup1; g4Data[tgtClass] = backup2;
+  }
+  const seen = new Set();
+  confs.forEach(c => {
+    const key = c.type + '|' + [c.s1.id, c.s2.id].sort().join('|');
+    if(seen.has(key)) return;
+    seen.add(key);
+    if(c.type === 'split') w.push(`• 필수 분리(✂️): ${c.s1.name} · ${c.s2.name} → ${c.c1}반에 함께 배정됩니다.`);
+    else if(c.type === 'same-name') w.push(`• 동명이인: ${c.s1.name} · ${c.s2.name} → ${c.c1}반에 함께 배정됩니다.`);
+    else if(c.type === 'join') w.push(`• 필수 합반(🤝): ${c.s1.name} · ${c.s2.name} → ${c.c1}반·${c.c2}반으로 나뉩니다.`);
+  });
+  return w;
+}
+
+function executeMove(s, srcClass, tgtClass){
+  g4Data[srcClass] = g4Data[srcClass].filter(x => x.id !== s.id);
+  if(!g4Data[tgtClass].some(x => x.id === s.id)) g4Data[tgtClass].push(s);
+}
+
+function pickMoveTarget(tgtClass){
+  const s = moveSource ? findStudentById(moveSource) : null;
+  if(!s){ closeMovePicker(); return; }
+  const srcClass = findG4ClassOf(s.id);
+  if(!srcClass){ closeMovePicker(); showToast('이 학생이 어느 반에 있는지 찾을 수 없어요.', 2600); return; }
+  if(srcClass === tgtClass) return;
+  const countActive = sym => (g4Data[sym] || []).filter(x => !x.isTrans).length;
+  const srcBefore = countActive(srcClass), tgtBefore = countActive(tgtClass);
+  const warnings = getMoveWarnings(s, srcClass, tgtClass);
+  let msg = `➡️ [${srcClass}반 ${s.name}] → [${tgtClass}반]\n이 학생을 ${tgtClass}반으로 이동할까요?\n(${srcClass}반 ${srcBefore}→${srcBefore - 1}명 · ${tgtClass}반 ${tgtBefore}→${tgtBefore + 1}명)`;
+  if(warnings.length) msg += `\n\n⚠️ 주의\n` + warnings.join('\n');
+  if(!window.confirm(msg)) return;
+  closeMovePicker();
+  executeMove(s, srcClass, tgtClass);
+  commitBoard();
+  lastAutoSwapAt = Date.now();
+  renderBoard();
+  showToast(`${tgtClass}반으로 이동 완료`, 2600);
+}
+
 function renderSwapRecBanner(){
   const el = document.getElementById('swapRecBanner');
   if(!el) return;
@@ -488,7 +598,7 @@ function renderSwapRecBanner(){
   const nearCnt = swapRecNearSet.size;
   el.innerHTML = `
     <span class="sb-main">⇄ 맞교환 대상 선택: 3-${src.g3Class} ${esc(src.name)} (${src.gender} · 부담 ${calcStudentScore(src)}점)</span>
-    <span class="sb-hint">초록 = 추천(바로 교환) · 회색 학생도 눌러서 맞교환 가능 (충돌·성별 다름은 확인 후)</span>
+    <span class="sb-hint">초록 = 추천 · 회색 학생도 눌러서 교환 가능 (확인 후)</span>
     <span class="sb-count">${cur}반 · 추천 ${cnt}명${nearCnt ? ` (모범 여부 다른 후보 ${nearCnt}명)` : ''}</span>
     <button type="button" class="sb-cancel" onclick="cancelSwapRecommend()">취소</button>
   `;
@@ -670,6 +780,7 @@ function buildOriginTableHtml(activeList){
 
 function renderBoard(){
   rebuildBoard();
+  syncBoardAutoAssignUi();
   if(viewMode !== '4th' || viewLayout === 'overview') swapRecSource = null;
   refreshSwapRecState();
   renderSummaryBar();
@@ -880,6 +991,7 @@ function createStudentBoardCard(s, curSym, isConflict){
   let longPressTimer = null;
   let longPressFired = false;
   card.addEventListener('touchstart', (e) => {
+    if(e.target && e.target.closest && e.target.closest('button')) return;   // 카드 안 버튼(→·⇄)은 카드 탭으로 처리하지 않는다
     touchMoved = false;
     longPressFired = false;
     const t0 = e.touches[0];
@@ -907,7 +1019,8 @@ function createStudentBoardCard(s, curSym, isConflict){
     dragSource = null;
   }, { passive: true });
 
-  card.addEventListener('touchend', () => {
+  card.addEventListener('touchend', (e) => {
+    if(e.target && e.target.closest && e.target.closest('button')) return;   // 카드 안 버튼(→·⇄)은 버튼 click이 처리
     lastCardTouchAt = Date.now();
     if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
     if(longPressFired){ longPressFired = false; dragSource = null; return; }
@@ -971,7 +1084,10 @@ function createStudentBoardCard(s, curSym, isConflict){
           ${dotsHtml.join('')}
         </div>
       </div>
-      ${canRecommend ? `<button type="button" class="swaprec-btn" title="맞교환 추천: 같은 성별·비슷한 부담점수 학생을 초록색으로 표시" onclick="startSwapRecommend(event, '${s.id}')">⇄</button>` : ''}
+      ${canRecommend ? `<div class="c-meta-acts">
+        <button type="button" class="swaprec-btn move-btn" title="한 방향 이동: 이 학생만 다른 반으로 옮기기" aria-label="한 방향 이동" onclick="openMovePicker(event, '${s.id}')">→</button>
+        <button type="button" class="swaprec-btn" title="맞교환 추천: 같은 성별·비슷한 부담점수 학생을 초록색으로 표시" aria-label="맞교환 추천" onclick="startSwapRecommend(event, '${s.id}')">⇄</button>
+      </div>` : ''}
     </div>
     ${isRecSource ? `<span class="swaprec-tag src">🔵 바꿀 학생</span>` : (isRecTarget ? `<span class="swaprec-tag rec">🟢 추천</span>` : '')}
     ${chipsHtml.length ? `<div style="display:flex;gap:3px;flex-wrap:wrap;">${chipsHtml.join('')}</div>` : ''}

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>학급 반편성 프로그램</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="styles.css?v=20261229i">
+<link rel="stylesheet" href="styles.css?v=20261229j">
 </head>
 <body>
 
@@ -98,18 +98,18 @@
       <span class="leg-item"><span class="dot spec"></span> 특수통합 (3점)</span>
       <span class="leg-item"><span class="dot model"></span> 모범아</span>
       <span class="leg-item"><span class="dot parent"></span> 학부모</span>
-      <span style="margin-left:auto; font-size:11px; color:#64748b;">(점을 누르면 상세 사유가 팝오버로 뜹니다)</span>
+      <span style="margin-left:auto; font-size:11px; color:#64748b; text-align:right; line-height:1.5;">(점을 누르면 상세 사유가 팝오버로 뜹니다)<br>💡 카드 탭 = 맞교환 · <b>→</b> 한 방향 이동 · <b>⇄</b> 추천</span>
     </div>
 
     <!-- 맞교환 추천 모드: 상단 컴팩트 배너 -->
     <div id="swapRecBanner"></div>
 
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
-      <div style="display:flex; gap:8px; align-items:center;">
-        <button class="btn pri" onclick="confirmAndRunAutoAssign()" style="padding:8px 16px; font-weight:900;">✨ 10개 반 자동 배정 실행하기</button>
-        <span style="font-size:12px; color:var(--sub);">💡 학생 카드를 누르고 다른 학생을 누르면 <b>1:1 맞바꾸기(스왑)</b>됩니다. 카드의 <b>⇄</b> 버튼이면 조건에 맞는 학생을 초록색으로 추천합니다.</span>
+      <div id="boardAutoAssignWrap" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button class="btn pri" id="btnAutoAssignTop" onclick="confirmAndRunAutoAssign()" style="padding:8px 16px; font-weight:900; white-space:nowrap;">✨ 10개 반 자동 배정 실행하기</button>
+        <span style="font-size:12px; color:var(--sub);">💡 학생 카드를 눌러 다른 학생을 누르면 <b>1:1 맞바꾸기</b> · 카드의 <b>→</b>는 한 방향 이동</span>
       </div>
-      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;">
         <div style="display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#fff;">
           <button class="btn" id="btnSortScore" onclick="setG4Sort('score')" style="background:#e2e8f0; border:none; border-radius:0; padding:5px 10px; font-size:11.5px;">🏆 점수순</button>
           <button class="btn" id="btnSortName" onclick="setG4Sort('name')" style="border:none; border-radius:0; padding:5px 10px; font-size:11.5px;">🔤 가나다순</button>
@@ -128,6 +128,12 @@
 
     <!-- 10개 반 보드 (남자 왼쪽 / 여자 오른쪽 2분할) -->
     <div class="board-container" id="boardCols"></div>
+
+    <!-- 배정이 이미 있을 때만 맨 아래에 조용히 남는 '다시 배정' (실수 방지용 작은 회색 버튼) -->
+    <div id="reassignFoot" style="display:none; margin:24px 0 8px; text-align:center;">
+      <button type="button" onclick="confirmAndRunAutoAssign()" title="자동 배정을 처음부터 다시 실행합니다 (수동 변경 내용 초기화 · 확인창 있음)"
+        style="background:transparent; border:1px dashed #cbd5e1; border-radius:8px; padding:5px 12px; font-size:11px; font-weight:700; color:#94a3b8; cursor:pointer;">🔄 다시 배정</button>
+    </div>
   </div>
 
   <!-- STEP 3: 엑셀출력 -->
@@ -250,6 +256,17 @@
   </div>
 </div>
 
+<!-- 한 방향 반이동(→) 대상 반 선택 모달 -->
+<div class="modal-overlay" id="movePickerModal" style="display:none; z-index:940;" onclick="if(event.target===this) closeMovePicker()">
+  <div class="modal-box move-picker-box" style="max-width:400px;">
+    <div class="modal-hdr">
+      <h3>➡️ 다른 반으로 이동</h3>
+      <button class="modal-close" onclick="closeMovePicker()">✕</button>
+    </div>
+    <div id="movePickerBody"></div>
+  </div>
+</div>
+
 <!-- 컨펌 모달 -->
 <div class="modal-overlay" id="confirmModal" style="display:none; z-index:950;">
   <div class="modal-box" style="max-width:380px;">
@@ -309,10 +326,10 @@
 <!-- 토스트 -->
 <div id="toastBox"></div>
 
-<script defer src="js/state.js?v=20261229i"></script>
-<script defer src="js/ui.js?v=20261229i"></script>
-<script defer src="js/assign.js?v=20261229i"></script>
-<script defer src="js/app.js?v=20261229i"></script>
+<script defer src="js/state.js?v=20261229j"></script>
+<script defer src="js/ui.js?v=20261229j"></script>
+<script defer src="js/assign.js?v=20261229j"></script>
+<script defer src="js/app.js?v=20261229j"></script>
 
 </body>
 </html>

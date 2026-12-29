@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>학급 반편성 프로그램</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="styles.css?v=20261229a">
+<link rel="stylesheet" href="styles.css?v=20261229b">
 </head>
 <body>
 
@@ -120,8 +120,11 @@
       </div>
     </div>
 
-    <!-- 한 반씩 보기 탭 -->
-    <div class="class-tabs" id="g4SingleTabs" style="display:none;"></div>
+    <!-- 한 반씩 보기 탭 + 전체 보기 토글 -->
+    <div class="g4-tabs-row" id="g4TabsRow">
+      <div class="class-tabs" id="g4SingleTabs" style="display:none;"></div>
+      <button type="button" class="btn g4-ov-btn" id="btnG4Overview" onclick="toggleG4Overview()">전체 보기</button>
+    </div>
 
     <!-- 10개 반 보드 (남자 왼쪽 / 여자 오른쪽 2분할) -->
     <div class="board-container" id="boardCols"></div>
@@ -306,10 +309,10 @@
 <!-- 토스트 -->
 <div id="toastBox"></div>
 
-<script defer src="js/state.js?v=20261229a"></script>
-<script defer src="js/ui.js?v=20261229a"></script>
-<script defer src="js/assign.js?v=20261229a"></script>
-<script defer src="js/app.js?v=20261229a"></script>
+<script defer src="js/state.js?v=20261229b"></script>
+<script defer src="js/ui.js?v=20261229b"></script>
+<script defer src="js/assign.js?v=20261229b"></script>
+<script defer src="js/app.js?v=20261229b"></script>
 
 </body>
 </html>

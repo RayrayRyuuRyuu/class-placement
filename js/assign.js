@@ -115,7 +115,8 @@ function distributeGroup(list, gender){
       const sameOldCount = curList.filter(s => s.g3Class === student.g3Class && !s.isTrans).length;
       const loadScore = curList.reduce((acc, s) => acc + calcStudentScore(s), 0);
       const aggCount = curList.filter(s => (s.agg || 0) >= 2).length;
-      const modelCount = curList.filter(s => s.isModel).length;
+      // 모범생은 성별(남 모범·여 모범)별로 따로 고르게 나누도록 같은 성별 모범생 수를 센다
+      const modelCount = curList.filter(s => s.isModel && s.gender === gender && !s.isTrans).length;
       const studentScore = calcStudentScore(student);
       const baseVal = getBaseLevel(student);
       // 같은 기본 단계(1~5) 학생이 한 반에 몰리지 않게, 그리고 반별 단계 합계도 비슷해지게
@@ -142,7 +143,7 @@ function distributeGroup(list, gender){
       }
 
       if(student.agg >= 2 && aggCount > 0) cost += 300 * aggCount;
-      if(student.isModel) cost += 800 * modelCount; // 모범생은 반별 1명 차이 이내로 균등 분산 (같은 3학년 반 600보다 우선)
+      if(student.isModel) cost += 800 * modelCount; // 남 모범·여 모범 각각 반별 1명 차이 이내로 균등 분산 (같은 3학년 반 600보다 우선)
 
       if(cost < bestScore){
         bestScore = cost;
@@ -188,7 +189,7 @@ function optimizeAssignment(){
     const load = score || (s.isModel ? -1 : 0);   // 모범생은 부담이 큰 반 쪽으로
     if(load) f.push([4, load, 14]);
     if((s.agg || 0) >= 2) f.push([5, 1, 500]);
-    if(s.isModel) f.push([6, 1, 900]);
+    if(s.isModel){ f.push([6, 1, 900]); f.push([56 + g, 1, 900]); }   // 총 모범 + 남 모범·여 모범 각각 균등 분산
     if(s.isSpec) f.push([7, 1, 700]);
     if(base){ f.push([8, base, 4]); f.push([50 + base, 1, 130]); }
     return f;
@@ -370,10 +371,7 @@ function startSwapRecommend(ev, sId){
   if(swapRecSource && viewLayout !== 'all'){
     viewLayout = 'all';
     viewMode = '4th';
-    document.getElementById('btnLayoutAll').style.background = '#e2e8f0';
-    document.getElementById('btnLayoutSingle').style.background = '#fff';
-    document.getElementById('btnView3rd').style.background = '#fff';
-    document.getElementById('g4SingleTabs').style.display = 'none';
+    syncG4ViewButtons();
   }
   renderBoard();
   if(swapRecSource && swapRecSet.size === 0){
@@ -478,23 +476,62 @@ function getConflicts(){
 }
 
 /* ══ 11. Step 2: 신학년 협의보드 렌더링 (남자 왼쪽 / 여자 오른쪽 2분할) ══ */
+// 보기 방식(나란히·한 반씩·전체 보기·이전 반 기준)에 맞춰 버튼 강조와 탭 표시를 한곳에서 맞춘다
+function syncG4ViewButtons(){
+  const setActive = (id, on) => { const el = document.getElementById(id); if(el) el.style.background = on ? '#e2e8f0' : '#fff'; };
+  const is4 = viewMode === '4th';
+  setActive('btnLayoutAll', is4 && viewLayout === 'all');
+  setActive('btnLayoutSingle', is4 && viewLayout === 'single');
+  setActive('btnView3rd', viewMode === '3rd');
+  const ov = document.getElementById('btnG4Overview');
+  if(ov){
+    const on = is4 && viewLayout === 'overview';
+    ov.textContent = on ? '한 반씩 보기' : '전체 보기';
+    ov.classList.toggle('on', on);
+  }
+  const tabs = document.getElementById('g4SingleTabs');
+  if(tabs) tabs.style.display = (is4 && viewLayout === 'single') ? 'flex' : 'none';
+}
+
+function toggleG4Overview(){
+  swapRecSource = null;
+  if(viewMode === '4th' && viewLayout === 'overview'){
+    viewLayout = 'single';
+  } else {
+    viewMode = '4th';
+    viewLayout = 'overview';
+  }
+  syncG4ViewButtons();
+  if(viewLayout === 'single') renderG4SingleTabs();
+  renderBoard();
+}
+
+// 전체 보기에서 반 카드를 누르면 그 반만 크게 보기로 전환
+function openG4SingleClass(sym){
+  curSingleG4 = sym;
+  viewMode = '4th';
+  viewLayout = 'single';
+  swapRecSource = null;
+  syncG4ViewButtons();
+  renderG4SingleTabs();
+  renderBoard();
+  const tabs = document.getElementById('g4SingleTabs');
+  if(tabs && tabs.scrollIntoView) tabs.scrollIntoView({ block: 'start' });
+}
+
 function toggleViewLayout(layout){
   viewLayout = layout;
   viewMode = '4th';
-  document.getElementById('btnLayoutAll').style.background = layout === 'all' ? '#e2e8f0' : '#fff';
-  document.getElementById('btnLayoutSingle').style.background = layout === 'single' ? '#e2e8f0' : '#fff';
-  document.getElementById('btnView3rd').style.background = '#fff';
-  document.getElementById('g4SingleTabs').style.display = layout === 'single' ? 'flex' : 'none';
+  swapRecSource = null;
+  syncG4ViewButtons();
   if(layout === 'single') renderG4SingleTabs();
   renderBoard();
 }
 
 function toggleViewMode(mode){
   viewMode = mode;
-  document.getElementById('btnLayoutAll').style.background = mode === '4th' && viewLayout === 'all' ? '#e2e8f0' : '#fff';
-  document.getElementById('btnLayoutSingle').style.background = mode === '4th' && viewLayout === 'single' ? '#e2e8f0' : '#fff';
-  document.getElementById('btnView3rd').style.background = mode === '3rd' ? '#e2e8f0' : '#fff';
-  document.getElementById('g4SingleTabs').style.display = 'none';
+  if(mode !== '4th') swapRecSource = null;
+  syncG4ViewButtons();
   renderBoard();
 }
 
@@ -559,10 +596,12 @@ function buildOriginTableHtml(activeList){
 
 function renderBoard(){
   rebuildBoard();
-  if(viewMode !== '4th') swapRecSource = null;
+  if(viewMode !== '4th' || viewLayout === 'overview') swapRecSource = null;
   refreshSwapRecState();
   renderSummaryBar();
+  syncG4ViewButtons();
   const container = document.getElementById('boardCols');
+  container.className = 'board-container' + (viewMode === '4th' && viewLayout === 'overview' ? ' ov' : '');
   container.innerHTML = '';
   const conflicts = getConflicts();
 
@@ -586,6 +625,12 @@ function renderBoard(){
       `;
       container.appendChild(col);
     }
+    return;
+  }
+
+  if(viewLayout === 'overview'){
+    renderOverviewBoard(container, conflicts);
+    renderSwapRecBanner();
     return;
   }
 
@@ -676,6 +721,57 @@ function renderBoard(){
   });
 
   renderSwapRecBanner();
+}
+
+/* ══ 11-a. 전체 보기: 10개 반을 한눈에 보는 콤팩트 카드 (반 머리글을 누르면 그 반만 크게 보기) ══ */
+function renderOverviewBoard(container, conflicts){
+  G4_SYMBOLS.forEach(sym => {
+    const list = g4Data[sym] || [];
+    const active = list.filter(s => !s.isTrans);
+    const trans = list.filter(s => s.isTrans);
+    const mList = sortStudentList(active.filter(s => s.gender === '남'));
+    const fList = sortStudentList(active.filter(s => s.gender === '여'));
+    const totalLoad = active.reduce((acc, s) => acc + calcStudentScore(s), 0);
+    const modelM = active.filter(s => s.isModel && s.gender === '남').length;
+    const modelF = active.filter(s => s.isModel && s.gender === '여').length;
+    const aggCount = active.filter(s => (s.agg || 0) >= 2).length;
+    const lifeCount = active.filter(s => (s.life || 0) > 0).length;
+    const studyCount = active.filter(s => (s.study || 0) > 0).length;
+    const specCount = active.filter(s => s.isSpec).length;
+    const parentCount = active.filter(s => s.isParent).length;
+    const nameChip = s => {
+      const conf = conflicts.some(c => c.s1.id === s.id || c.s2.id === s.id);
+      const cls = 'ov-name' + (s.isModel ? ' model' : '') + (conf ? ' conflict' : '') + (s.isTrans ? ' trans' : '');
+      return `<span class="${cls}">${esc(s.name)}</span>`;
+    };
+    const lane = (lbl, cls, arr) => `<div class="ov-lane ${cls}"><span class="ov-lane-lbl">${lbl}</span><div class="ov-names">${arr.length ? arr.map(nameChip).join('') : '<span class="ov-none">-</span>'}</div></div>`;
+
+    const col = document.createElement('div');
+    col.className = 'class-col ov-col';
+    col.innerHTML = `
+      <div class="col-hdr ov-hdr" onclick="openG4SingleClass('${sym}')" title="${sym}반 크게 보기">
+        <div class="top">
+          <span class="c-name">${sym}반</span>
+          <span class="c-count">${active.length}명 (남${mList.length}·여${fList.length})<span class="ov-go">›</span></span>
+        </div>
+        <div class="metrics">
+          <span class="metric-chip">부담 ${totalLoad}점</span>
+          <span class="metric-chip ov-model">🟢모범 ${modelM + modelF} (남${modelM}·여${modelF})</span>
+          <span class="metric-chip">🔴공격 ${aggCount}</span>
+          <span class="metric-chip">생활 ${lifeCount}</span>
+          <span class="metric-chip">학습 ${studyCount}</span>
+          <span class="metric-chip">특수 ${specCount}</span>
+          <span class="metric-chip">학부모 ${parentCount}</span>
+        </div>
+      </div>
+      <div class="ov-body">
+        ${lane('남 ' + mList.length, 'ov-m', mList)}
+        ${lane('여 ' + fList.length, 'ov-f', fList)}
+        ${trans.length ? lane('✈️ ' + trans.length, 'ov-t', trans) : ''}
+      </div>
+    `;
+    container.appendChild(col);
+  });
 }
 
 function createStudentBoardCard(s, curSym, isConflict){

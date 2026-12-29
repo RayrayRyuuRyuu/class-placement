@@ -64,9 +64,7 @@ function goStep(step){
     requestAnimationFrame(() => { if(curStep === 1) scrollActiveClassTabIntoView(document.getElementById('g3Tabs')); });
   } else if(step === 2){
     bBar.style.display = 'none';
-    document.getElementById('btnLayoutAll').style.background = viewMode === '4th' && viewLayout === 'all' ? '#e2e8f0' : '#fff';
-    document.getElementById('btnLayoutSingle').style.background = viewMode === '4th' && viewLayout === 'single' ? '#e2e8f0' : '#fff';
-    document.getElementById('g4SingleTabs').style.display = (viewMode === '4th' && viewLayout === 'single') ? 'flex' : 'none';
+    syncG4ViewButtons();
     if(viewMode === '4th' && viewLayout === 'single') renderG4SingleTabs();
     renderBoard();
   } else {

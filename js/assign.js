@@ -307,6 +307,11 @@ let swapRecSource = null;          // '바꿀 학생' id (null이면 모드 꺼�
 let swapRecSet = new Set();        // 초록색 추천 학생 id
 let swapRecNearSet = new Set();    // 맞교환은 가능하지만 모범 여부가 다른 근접 후보
 let lastAutoSwapAt = 0;            // 모바일 터치 직후 click 중복 처리 방지
+let lastCardTouchAt = 0;           // 카드 터치 직후 브라우저 합성 click 무시용
+let lastBoardScrollAt = 0;         // 보드 스크롤 직후 우발 탭(카드 선택·교환) 무시용
+if(typeof window !== 'undefined'){
+  window.addEventListener('scroll', () => { lastBoardScrollAt = Date.now(); }, { capture: true, passive: true });
+}
 
 // 한 학생이 다른 반 학생과 맞교환해도 되는지 (성별·점수·규칙)
 function isSwapRecCandidate(src, cand, c1, c2){
@@ -375,7 +380,7 @@ function startSwapRecommend(ev, sId){
   }
   renderBoard();
   if(swapRecSource && swapRecSet.size === 0){
-    showToast(`[${s.name}] 조건에 맞는 추천 학생이 없어요. (같은 성별 · 부담점수 차 1점 이내 · 충돌 없음)`, 3600);
+    showToast(`[${s.name}] 조건에 맞는 초록 추천 학생이 없어요. 다른 반 학생을 누르면 직접 맞교환할 수 있어요.`, 3600);
   }
 }
 
@@ -388,11 +393,60 @@ function handleSwapRecCardClick(sId){
   const src = swapRecSource ? findStudentById(swapRecSource) : null;
   if(!src) return;
   if(sId === src.id){ swapRecSource = null; renderBoard(); return; }
-  if(!swapRecSet.has(sId)){
-    showToast('초록색으로 표시된 추천 학생을 누르면 바로 자리가 바뀝니다.', 1900);
-    return;
+  const tgt = findStudentById(sId);
+  if(!tgt) return;
+  const c1 = findG4ClassOf(src.id);
+  const c2 = findG4ClassOf(tgt.id);
+  if(!c1 || !c2) return;
+  if(c1 === c2){ showToast('같은 반 학생끼리는 바꿀 필요가 없습니다.', 1800); return; }
+  if(swapRecSet.has(sId)){ confirmSwapRecommend(sId); return; }
+  // 초록 추천이 아닌 학생도 직접 맞교환 가능 — 규칙 충돌·성별이 다를 때만 한 번 더 확인
+  manualSwapWithRecSource(sId);
+}
+
+// 맞바꾸기 전에 실제 배치로 계산한 경고 목록 (성별 다름 · 분반/합반/동명이인 충돌)
+function getSwapWarnings(src, tgt, c1, c2){
+  const w = [];
+  if(src.gender !== tgt.gender) w.push(`• 성별이 다릅니다 (${src.gender} ↔ ${tgt.gender}) → 두 반의 남녀 성비가 바뀝니다.`);
+  const backup1 = g4Data[c1], backup2 = g4Data[c2];
+  g4Data[c1] = backup1.filter(x => x.id !== src.id).concat([tgt]);
+  g4Data[c2] = backup2.filter(x => x.id !== tgt.id).concat([src]);
+  let confs = [];
+  try{
+    confs = getConflicts().filter(c => [c1, c2].includes(c.c1) || [c1, c2].includes(c.c2));
+  } finally {
+    g4Data[c1] = backup1; g4Data[c2] = backup2;
   }
-  confirmSwapRecommend(sId);
+  const seen = new Set();
+  confs.forEach(c => {
+    const key = c.type + '|' + [c.s1.id, c.s2.id].sort().join('|');
+    if(seen.has(key)) return;
+    seen.add(key);
+    if(c.type === 'split') w.push(`• 필수 분리(✂️): ${c.s1.name} · ${c.s2.name} → ${c.c1}반에 함께 배정됩니다.`);
+    else if(c.type === 'same-name') w.push(`• 동명이인: ${c.s1.name} · ${c.s2.name} → ${c.c1}반에 함께 배정됩니다.`);
+    else if(c.type === 'join') w.push(`• 필수 합반(🤝): ${c.s1.name} · ${c.s2.name} → ${c.c1}반·${c.c2}반으로 나뉩니다.`);
+  });
+  return w;
+}
+
+function manualSwapWithRecSource(targetId){
+  const src = swapRecSource ? findStudentById(swapRecSource) : null;
+  const tgt = findStudentById(targetId);
+  if(!src || !tgt) return;
+  const c1 = findG4ClassOf(src.id);
+  const c2 = findG4ClassOf(tgt.id);
+  if(!c1 || !c2 || c1 === c2) return;
+  const warnings = getSwapWarnings(src, tgt, c1, c2);
+  if(warnings.length){
+    const msg = `${c2}반 ${tgt.name} 학생과 맞교환할까요? (추천 학생 아님)\n\n` + warnings.join('\n') + `\n\n확인을 누르면 바꾸고, 충돌은 빨간 테두리로 표시됩니다.`;
+    if(!window.confirm(msg)) return;
+  }
+  executeSwap(src, tgt, c1, c2);
+  commitBoard();
+  swapRecSource = null;
+  lastAutoSwapAt = Date.now();
+  renderBoard();
+  showToast(`${src.name} ↔ ${tgt.name} 맞교환 완료`, 2600);
 }
 
 function confirmSwapRecommend(targetId){
@@ -429,7 +483,7 @@ function renderSwapRecBanner(){
   const nearCnt = swapRecNearSet.size;
   el.innerHTML = `
     <span class="sb-main">⇄ 맞교환 대상 선택: 3-${src.g3Class} ${esc(src.name)} (${src.gender} · 부담 ${calcStudentScore(src)}점)</span>
-    <span class="sb-hint">초록색 추천 학생을 누르면 바로 자리가 바뀌어요</span>
+    <span class="sb-hint">초록 = 추천(바로 교환) · 회색 학생도 눌러서 맞교환 가능 (충돌·성별 다름은 확인 후)</span>
     <span class="sb-count">${cur}반 · 추천 ${cnt}명${nearCnt ? ` (모범 여부 다른 후보 ${nearCnt}명)` : ''}</span>
     <button type="button" class="sb-cancel" onclick="cancelSwapRecommend()">취소</button>
   `;
@@ -560,6 +614,21 @@ function renderG4SingleTabs(){
   }
 }
 
+// 반 머리글 요약 칩: 있는 특성만 색 점 + 이름 + 인원으로 표시 (없는 특성은 숨김)
+function traitChips(active, modelExtra){
+  const defs = [
+    ['🔴', '공격', active.filter(s => (s.agg || 0) > 0).length, '#fee2e2', '#b91c1c'],
+    ['🟠', '생활', active.filter(s => (s.life || 0) > 0).length, '#ffedd5', '#c2410c'],
+    ['🟡', '학습', active.filter(s => (s.study || 0) > 0).length, '#fef9c3', '#a16207'],
+    ['🔵', '특수', active.filter(s => s.isSpec).length, '#cffafe', '#0e7490'],
+    ['🟣', '학부모', active.filter(s => s.isParent).length, '#ede9fe', '#6d28d9'],
+    ['🟢', '모범', active.filter(s => s.isModel).length, '#dcfce7', '#166534'],
+  ];
+  return defs.filter(d => d[2] > 0).map(([dot, label, n, bg, fg]) =>
+    `<span class="metric-chip" style="background:${bg};color:${fg};">${dot}${label} ${n}${modelExtra && label === '모범' ? ` (${modelExtra})` : ''}</span>`
+  ).join('\n          ');
+}
+
 function buildOriginTableHtml(activeList){
   let hdrs = '<th>반</th>';
   let rowM = '<td class="lbl-m">남</td>';
@@ -646,9 +715,6 @@ function renderBoard(){
     const mTrans = trans.filter(s => s.gender === '남').sort((a,b) => a.name.localeCompare(b.name, 'ko'));
     const fTrans = trans.filter(s => s.gender === '여').sort((a,b) => a.name.localeCompare(b.name, 'ko'));
     const totalLoad = active.reduce((acc, s) => acc + calcStudentScore(s), 0);
-    const aggCount = active.filter(s => (s.agg || 0) >= 2).length;
-    const modelCount = active.filter(s => s.isModel).length;
-    const specCount = active.filter(s => s.isSpec).length;
 
     const col = document.createElement('div');
     col.className = 'class-col';
@@ -661,9 +727,7 @@ function renderBoard(){
         </div>
         <div class="metrics">
           <span class="metric-chip">부담 ${totalLoad}점</span>
-          <span class="metric-chip">🔴공격 ${aggCount}</span>
-          <span class="metric-chip">🟢모범 ${modelCount}</span>
-          ${specCount ? `<span class="metric-chip" style="background:#cffafe;color:#0e7490;">🔵특수 ${specCount}</span>` : ''}
+          ${traitChips(active)}
         </div>
       </div>
 
@@ -734,15 +798,10 @@ function renderOverviewBoard(container, conflicts){
     const totalLoad = active.reduce((acc, s) => acc + calcStudentScore(s), 0);
     const modelM = active.filter(s => s.isModel && s.gender === '남').length;
     const modelF = active.filter(s => s.isModel && s.gender === '여').length;
-    const aggCount = active.filter(s => (s.agg || 0) >= 2).length;
-    const lifeCount = active.filter(s => (s.life || 0) > 0).length;
-    const studyCount = active.filter(s => (s.study || 0) > 0).length;
-    const specCount = active.filter(s => s.isSpec).length;
-    const parentCount = active.filter(s => s.isParent).length;
     const nameChip = s => {
       const conf = conflicts.some(c => c.s1.id === s.id || c.s2.id === s.id);
       const cls = 'ov-name' + (s.isModel ? ' model' : '') + (conf ? ' conflict' : '') + (s.isTrans ? ' trans' : '');
-      return `<span class="${cls}">${esc(s.name)}</span>`;
+      return `<span class="${cls}">${esc(s.name)}${(s.memos || []).length ? '<span title="메모 있음">📝</span>' : ''}</span>`;
     };
     const lane = (lbl, cls, arr) => `<div class="ov-lane ${cls}"><span class="ov-lane-lbl">${lbl}</span><div class="ov-names">${arr.length ? arr.map(nameChip).join('') : '<span class="ov-none">-</span>'}</div></div>`;
 
@@ -756,12 +815,7 @@ function renderOverviewBoard(container, conflicts){
         </div>
         <div class="metrics">
           <span class="metric-chip">부담 ${totalLoad}점</span>
-          <span class="metric-chip ov-model">🟢모범 ${modelM + modelF} (남${modelM}·여${modelF})</span>
-          <span class="metric-chip">🔴공격 ${aggCount}</span>
-          <span class="metric-chip">생활 ${lifeCount}</span>
-          <span class="metric-chip">학습 ${studyCount}</span>
-          <span class="metric-chip">특수 ${specCount}</span>
-          <span class="metric-chip">학부모 ${parentCount}</span>
+          ${traitChips(active, `남${modelM}·여${modelF}`)}
         </div>
       </div>
       <div class="ov-body">
@@ -814,18 +868,24 @@ function createStudentBoardCard(s, curSym, isConflict){
     dragSource = null;
   };
 
-  // 모바일 터치 드래그 & 터치 스왑 (+ 길게 0.5초 누르면 맞교환 추천)
+  // 모바일 터치: 누른 채 8px 넘게 웅직이면 스크롤로 보고 탭·길게 누르기·교환을 모두 취소
+  // (길게 0.5초 정지 후 누르면 맞교환 추천 모드)
   let touchMoved = false;
+  let touchStartX = 0, touchStartY = 0;
   let longPressTimer = null;
   let longPressFired = false;
   card.addEventListener('touchstart', (e) => {
     touchMoved = false;
     longPressFired = false;
+    const t0 = e.touches[0];
+    touchStartX = t0 ? t0.clientX : 0;
+    touchStartY = t0 ? t0.clientY : 0;
     dragSource = { fromClass: curSym, studentId: s.id };
     if(canRecommend && !(s.joinWith || []).length && curStep === 2 && viewMode === '4th'){
       clearTimeout(longPressTimer);
       longPressTimer = setTimeout(() => {
         longPressTimer = null;
+        if(touchMoved) return;
         longPressFired = true;
         startSwapRecommend(null, s.id);
       }, 500);
@@ -833,37 +893,35 @@ function createStudentBoardCard(s, curSym, isConflict){
   }, { passive: true });
 
   card.addEventListener('touchmove', (e) => {
+    if(touchMoved) return;
+    const touch = e.touches[0];
+    if(!touch) return;
+    if(Math.abs(touch.clientX - touchStartX) <= 8 && Math.abs(touch.clientY - touchStartY) <= 8) return;
     touchMoved = true;
     if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
-    const touch = e.touches[0];
-    const elemBelow = document.elementFromPoint(touch.clientX, touch.clientY);
-    const targetCard = elemBelow ? elemBelow.closest('.s-card') : null;
-    document.querySelectorAll('.s-card').forEach(c => c.classList.remove('swap-target'));
-    if(targetCard && targetCard !== card){
-      targetCard.classList.add('swap-target');
-    }
+    dragSource = null;
   }, { passive: true });
 
-  card.addEventListener('touchend', (e) => {
+  card.addEventListener('touchend', () => {
+    lastCardTouchAt = Date.now();
     if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
-    document.querySelectorAll('.s-card').forEach(c => c.classList.remove('swap-target'));
     if(longPressFired){ longPressFired = false; dragSource = null; return; }
-    if(touchMoved){
-      const touch = e.changedTouches[0];
-      const elemBelow = document.elementFromPoint(touch.clientX, touch.clientY);
-      const targetCard = elemBelow ? elemBelow.closest('.s-card') : null;
-      if(targetCard && targetCard.dataset.id && targetCard.dataset.id !== s.id){
-        handleSwapStudents(dragSource, { toClass: targetCard.dataset.class, studentId: targetCard.dataset.id });
-      }
-      dragSource = null;
-    } else {
-      // 탭 방식 스왑
-      handleCardTap(s, curSym);
-    }
-  });
+    if(touchMoved){ touchMoved = false; dragSource = null; return; }   // 스크롤 중이었으면 탭 아님
+    dragSource = null;
+    // 탭 방식 스왑
+    handleCardTap(s, curSym);
+  }, { passive: true });
 
-  // PC 클릭 스왑
+  card.addEventListener('touchcancel', () => {
+    if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
+    touchMoved = false;
+    longPressFired = false;
+    dragSource = null;
+  }, { passive: true });
+
+  // PC(마우스) 클릭 스왑 — 터치 직후 브라우저가 보내는 합성 click 중복은 무시
   card.onclick = (e) => {
+    if(Date.now() - lastCardTouchAt < 700) return;
     if(!dragSource) handleCardTap(s, curSym);
   };
 
@@ -884,6 +942,9 @@ function createStudentBoardCard(s, curSym, isConflict){
   (s.joinWith || []).forEach(tId => {
     const t = findStudentById(tId);
     if(t) chipsHtml.push(`<span style="background:#dbeafe;color:#1d4ed8;font-size:9.5px;padding:1px 3px;border-radius:3px;font-weight:700;">🤝${esc(t.name)}</span>`);
+  });
+  (s.memos || []).forEach(m => {
+    chipsHtml.push(`<span class="rule-chip memo" style="font-size:9.5px;padding:1px 3px;border-radius:3px;font-weight:700;" onclick="event.stopPropagation()" ontouchend="event.stopPropagation()">📝${esc(m)}</span>`);
   });
 
   const baseVal = getBaseLevel(s);
@@ -914,6 +975,7 @@ function createStudentBoardCard(s, curSym, isConflict){
 function handleCardTap(s, curSym){
   if(viewMode !== '4th') return;
   if(Date.now() - lastAutoSwapAt < 300) return;
+  if(Date.now() - lastBoardScrollAt < 300) return;   // 스크롤 직후 우발 탭 방지
   if(swapRecSource){ handleSwapRecCardClick(s.id); return; }
   if(!tapSwapSource){
     tapSwapSource = { fromClass: curSym, studentId: s.id, name: s.name, gender: s.gender };

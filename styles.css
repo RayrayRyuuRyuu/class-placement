@@ -325,8 +325,8 @@ header {
   box-shadow: 0 0 0 2px rgba(22,163,74,.20); opacity: 1 !important;
 }
 .s-card.swaprec-rec:hover { box-shadow: 0 0 0 3px rgba(22,163,74,.40); }
-.s-card.swaprec-dim { opacity: .45; }
-.s-card.swaprec-dim:hover { filter: none; box-shadow: none; }
+.s-card.swaprec-dim { opacity: .58; }
+.s-card.swaprec-dim:hover { filter: brightness(0.97); box-shadow: 0 0 0 2px #94a3b8; opacity: .85; }
 .s-card.swaprec-dim .swaprec-btn { display: none; }
 .swaprec-tag {
   align-self: flex-start; font-size: 9px; font-weight: 900; line-height: 1.25;

@@ -580,7 +580,7 @@ function renderBoard(){
         <div style="padding:8px; display:flex; flex-direction:column; gap:4px;">
           ${active.map(s => {
             const g4Sym = findG4ClassOf(s.id) || '?';
-            return `<div class="s-card" style="cursor:default;"><div class="c-top"><div class="name-wrap"><span class="old-badge" style="background:#dbeafe;color:#1d4ed8;">${g4Sym}반</span><span class="s-name">${esc(s.name)}</span></div><span style="font-size:11px;font-weight:900;color:${s.gender==='남'?'#3b82f6':'#ec4899'}">${s.gender}</span></div></div>`;
+            return `<div class="s-card" style="cursor:default;"><div class="c-top"><div class="name-wrap"><span class="old-badge" style="background:#dbeafe;color:#1d4ed8;display:inline-block;min-width:16px;text-align:center;padding:1px 4px;">${g4Sym}</span><span class="s-name">${esc(s.name)}</span></div><span style="font-size:11px;font-weight:900;color:${s.gender==='남'?'#3b82f6':'#ec4899'}">${s.gender}</span></div></div>`;
           }).join('')}
         </div>
       `;

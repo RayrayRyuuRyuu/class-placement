@@ -323,9 +323,12 @@ header {
 }
 .s-card.swaprec-rec {
   border: 2px solid #16a34a !important; background: #dcfce7 !important;
-  box-shadow: 0 0 0 2px rgba(22,163,74,.20); opacity: 1 !important;
+  box-shadow: 0 0 0 2px rgba(22,163,74,.28), 0 2px 8px rgba(22,163,74,.22); opacity: 1 !important;
+  filter: none !important;
 }
-.s-card.swaprec-rec:hover { box-shadow: 0 0 0 3px rgba(22,163,74,.40); }
+.s-card.swaprec-rec .s-name { color: #064e3b; font-weight: 900; }
+.s-card.swaprec-rec .old-badge { background: #bbf7d0; color: #14532d; }
+.s-card.swaprec-rec:hover { box-shadow: 0 0 0 3px rgba(22,163,74,.45), 0 3px 10px rgba(22,163,74,.28); filter: brightness(0.98) !important; }
 .s-card.swaprec-dim { opacity: .58; }
 .s-card.swaprec-dim:hover { filter: brightness(0.97); box-shadow: 0 0 0 2px #94a3b8; opacity: .85; }
 .s-card.swaprec-dim .swaprec-btn { display: none; }

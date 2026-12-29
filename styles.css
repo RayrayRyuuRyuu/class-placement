@@ -85,13 +85,14 @@ header {
 
 /* 반 탭 줄 + 전체 보기 토글 */
 .g4-tabs-row { display: flex; align-items: stretch; gap: 6px; margin-bottom: 12px; }
-.g4-tabs-row .class-tabs { flex: 1 1 auto; min-width: 0; margin-bottom: 0; padding-bottom: 2px; scroll-margin-top: 84px; }
-.g4-ov-btn {
+.g4-tabs-row .class-tabs { flex: 1 1 auto; min-width: 0; margin-bottom: 0; padding-bottom: 2px; scroll-margin-top: 150px; }
+.g4-tabs-row .g4-ov-btn {
   flex: 0 0 auto; margin-left: auto; justify-content: center; white-space: nowrap; align-self: center;
   border: 1.5px solid var(--pri); color: var(--pri); background: #eff6ff;
   border-radius: 10px; font-size: 12.5px; font-weight: 900; padding: 7px 12px;
 }
-.g4-ov-btn.on { background: var(--pri); color: #fff; border-color: var(--pri); }
+.g4-tabs-row .g4-ov-btn:hover { background: #dbeafe; }
+.g4-tabs-row .g4-ov-btn.on, .g4-tabs-row .g4-ov-btn.on:hover { background: var(--pri); color: #fff; border-color: var(--pri); }
 
 /* ══ 전체 보기: 10개 반 콤팩트 한눈에 카드 ══ */
 .board-container.ov { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; }

@@ -125,6 +125,7 @@ header {
 .ov-name.model { background: #86efac; border-color: #22c55e; color: #052e16; }
 .ov-name.conflict { background: #fee2e2; border-color: #ef4444; color: #991b1b; }
 .ov-name.trans { opacity: .7; border-style: dashed; }
+.ov-name.my-class { background: linear-gradient(180deg, #fff 0%, #fff 32%, #fde047 32%, #fde047 100%); border-color: #eab308; }
 .ov-none { font-size: 10px; color: #94a3b8; }
 
 /* Action bar */
@@ -351,11 +352,15 @@ header {
 }
 #swapRecBanner .sb-cancel:hover { background: #dbeafe; }
 
-.s-card .c-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-.s-card .name-wrap { display: flex; align-items: center; gap: 4px; }
-.s-card .old-badge { font-size: 9.5px; font-weight: 800; padding: 1px 3px; border-radius: 3px; background: #f1f5f9; color: #475569; }
-.s-card .s-name { font-size: 12.5px; font-weight: 800; color: #1e293b; }
-.s-card .dots { display: flex; align-items: center; gap: 2.5px; }
+.s-card .c-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.s-card .name-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.s-card .old-badge { font-size: 9.5px; font-weight: 800; padding: 1px 3px; border-radius: 3px; background: #f1f5f9; color: #475569; white-space: nowrap; flex: 0 0 auto; }
+.s-card .s-name { font-size: 12.5px; font-weight: 800; color: #1e293b; white-space: nowrap; }
+.s-card .c-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.s-card.is-my-class .s-name { background: linear-gradient(180deg, transparent 46%, #fde047 46%); padding: 1px 2px; margin: -1px -2px; border-radius: 2px; }
+.s-card.is-my-class .old-badge { background: #fef3c7; color: #92400e; }
+.s-card .c-meta-left { display: flex; align-items: center; gap: 5px; min-width: 0; flex-wrap: nowrap; }
+.s-card .dots { display: flex; align-items: center; gap: 2.5px; min-height: 8px; flex-wrap: nowrap; }
 
 /* 전학예정자 하단 박스 */
 .trans-box {

@@ -800,7 +800,7 @@ function renderOverviewBoard(container, conflicts){
     const modelF = active.filter(s => s.isModel && s.gender === '여').length;
     const nameChip = s => {
       const conf = conflicts.some(c => c.s1.id === s.id || c.s2.id === s.id);
-      const cls = 'ov-name' + (s.isModel ? ' model' : '') + (conf ? ' conflict' : '') + (s.isTrans ? ' trans' : '');
+      const cls = 'ov-name' + (s.isModel ? ' model' : '') + (conf ? ' conflict' : '') + (s.isTrans ? ' trans' : '') + (String(s.g3Class) === String(myHomeroomClass) ? ' my-class' : '');
       return `<span class="${cls}">${esc(s.name)}${(s.memos || []).length ? '<span title="메모 있음">📝</span>' : ''}</span>`;
     };
     const lane = (lbl, cls, arr) => `<div class="ov-lane ${cls}"><span class="ov-lane-lbl">${lbl}</span><div class="ov-names">${arr.length ? arr.map(nameChip).join('') : '<span class="ov-none">-</span>'}</div></div>`;
@@ -836,7 +836,7 @@ function createStudentBoardCard(s, curSym, isConflict){
   const canRecommend = !s.isTrans;
   const card = document.createElement('div');
   const genderClass = s.gender === '남' ? 'male' : 'female';
-  card.className = `s-card ${genderClass}` + (s.isTrans ? ' is-trans' : '') + (isConflict ? ' conflict' : '') + (isSelected ? ' selected' : '') + (isRecSource ? ' swaprec-src' : '') + (isRecTarget ? ' swaprec-rec' : '') + (isRecDim ? ' swaprec-dim' : '');
+  card.className = `s-card ${genderClass}` + (s.isTrans ? ' is-trans' : '') + (isConflict ? ' conflict' : '') + (isSelected ? ' selected' : '') + (isRecSource ? ' swaprec-src' : '') + (isRecTarget ? ' swaprec-rec' : '') + (isRecDim ? ' swaprec-dim' : '') + (String(s.g3Class) === String(myHomeroomClass) ? ' is-my-class' : '');
   card.draggable = true;
   card.dataset.id = s.id;
   card.dataset.class = curSym;
@@ -957,12 +957,16 @@ function createStudentBoardCard(s, curSym, isConflict){
       <div class="name-wrap">
         <span class="old-badge">3-${s.g3Class}${s.num ? "-" + s.num : ""}</span>
         <span class="s-name">${esc(s.name)}</span>
+      </div>
+    </div>
+    <div class="c-meta">
+      <div class="c-meta-left">
         ${baseBadge}
+        <div class="dots" onclick="showDotPopover(event, '${s.id}', '${curSym}')">
+          ${dotsHtml.join('')}
+        </div>
       </div>
       ${canRecommend ? `<button type="button" class="swaprec-btn" title="맞교환 추천: 같은 성별·비슷한 부담점수 학생을 초록색으로 표시" onclick="startSwapRecommend(event, '${s.id}')">⇄</button>` : ''}
-      <div class="dots" onclick="showDotPopover(event, '${s.id}', '${curSym}')">
-        ${dotsHtml.join('')}
-      </div>
     </div>
     ${isRecSource ? `<span class="swaprec-tag src">🔵 바꿀 학생</span>` : (isRecTarget ? `<span class="swaprec-tag rec">🟢 추천</span>` : '')}
     ${chipsHtml.length ? `<div style="display:flex;gap:3px;flex-wrap:wrap;">${chipsHtml.join('')}</div>` : ''}

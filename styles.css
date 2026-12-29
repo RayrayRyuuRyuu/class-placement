@@ -309,11 +309,12 @@ header {
 
 /* ══ 맞교환 추천(⇄) ══ */
 .s-card .swaprec-btn {
-  flex: 0 0 auto; width: 17px; height: 17px; padding: 0; margin-left: 2px;
+  flex: 0 0 auto; width: 20px; height: 20px; padding: 0; margin-left: 2px;
   border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; color: #64748b;
-  font-size: 10.5px; font-weight: 900; line-height: 1; cursor: pointer;
+  font-size: 12px; font-weight: 900; line-height: 1; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center;
-  opacity: .62; transition: all .12s;
+  opacity: .62; transition: all .12s; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 .s-card:hover .swaprec-btn { opacity: 1; border-color: #93c5fd; color: #2563eb; }
 .s-card .swaprec-btn:hover { background: #eff6ff; border-color: #60a5fa; }
@@ -329,21 +330,28 @@ header {
 .s-card.swaprec-rec .s-name { color: #064e3b; font-weight: 900; }
 .s-card.swaprec-rec .old-badge { background: #bbf7d0; color: #14532d; }
 .s-card.swaprec-rec:hover { box-shadow: 0 0 0 3px rgba(22,163,74,.45), 0 3px 10px rgba(22,163,74,.28); filter: brightness(0.98) !important; }
-.s-card.swaprec-dim { opacity: .58; }
-.s-card.swaprec-dim:hover { filter: brightness(0.97); box-shadow: 0 0 0 2px #94a3b8; opacity: .85; }
-.s-card.swaprec-dim .swaprec-btn { display: none; }
+.s-card.swaprec-dim { opacity: 1; }
+.s-card.swaprec-dim:not(.conflict) { background: #f8fafc !important; border-color: #e2e8f0 !important; }
+.s-card.swaprec-dim .c-top,
+.s-card.swaprec-dim .c-meta-left,
+.s-card.swaprec-dim .rule-chip,
+.s-card.swaprec-dim .swaprec-tag { opacity: .55; }
+.s-card.swaprec-dim:hover { filter: brightness(0.97); box-shadow: 0 0 0 2px #94a3b8; }
+/* ⇄ 모드에서는 흐린 카드에서도 ⇄ 버튼을 또렷하게 유지(버튼 숨김 규칙 삭제) */
 /* 맞교환 추천 모드에서도 담임 반 학생은 흐리지 않고 회색 테두리로 또렷하게(노란 형광펜 유지) */
 .s-card.swaprec-dim.is-my-class {
   opacity: 1;
-  border-color: #64748b;
+  border-color: #64748b !important;
   box-shadow: 0 0 0 1px rgba(100,116,139,.28);
 }
 .s-card.swaprec-dim.is-my-class:hover {
   opacity: 1;
   filter: brightness(0.97);
-  border-color: #475569;
+  border-color: #475569 !important;
   box-shadow: 0 0 0 2px #94a3b8;
 }
+.s-card.swaprec-dim.is-my-class .c-top,
+.s-card.swaprec-dim.is-my-class .c-meta-left { opacity: 1; }
 .s-card.swaprec-dim.is-my-class .s-name { color: #0f172a; }
 .swaprec-tag {
   align-self: flex-start; font-size: 9px; font-weight: 900; line-height: 1.25;
@@ -358,6 +366,24 @@ header {
 .s-card .c-meta-acts .move-btn { color: #1d4ed8; border-color: #bfdbfe; }
 .s-card:hover .c-meta-acts .move-btn { border-color: #93c5fd; color: #1d4ed8; }
 .s-card .c-meta-acts .move-btn:hover { background: #dbeafe; border-color: #60a5fa; }
+/* ⇄ 모드 대상 버튼 — 어느 카드든 또렷하게 누를 수 있게(회색 = 파란 테두리, 초록 추천 = 초록 채움) */
+.s-card .c-meta-acts .swaprec-btn.target-btn {
+  background: #fff; color: #1d4ed8; border: 1.5px solid #2563eb; opacity: 1;
+  box-shadow: 0 1px 2px rgba(15,23,42,.12);
+}
+.s-card .c-meta-acts .swaprec-btn.target-btn:hover { background: #dbeafe; border-color: #1d4ed8; color: #1d4ed8; }
+.s-card.swaprec-rec .c-meta-acts .swaprec-btn.target-btn {
+  background: #16a34a; border-color: #15803d; color: #fff;
+  box-shadow: 0 2px 5px rgba(22,163,74,.40);
+}
+.s-card.swaprec-rec .c-meta-acts .swaprec-btn.target-btn:hover { background: #15803d; border-color: #166534; color: #fff; }
+.s-card .c-meta-acts .swaprec-btn.swap-cancel-btn {
+  background: #2563eb; border-color: #1d4ed8; color: #fff; opacity: 1;
+}
+.s-card .c-meta-acts .swaprec-btn.swap-cancel-btn:hover { background: #1e40af; border-color: #1e3a8a; color: #fff; }
+@media (max-width: 600px) {
+  .s-card .c-meta-acts .swaprec-btn { width: 24px; height: 24px; font-size: 13.5px; }
+}
 
 #movePickerModal .move-picker-box { max-width: 400px; }
 .mp-student {
@@ -367,10 +393,12 @@ header {
 }
 .mp-old { font-size: 11px; font-weight: 800; color: #475569; background: #e2e8f0; border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
 .mp-name { font-size: 16px; font-weight: 900; color: #0f172a; }
+.mp-trans-tag { font-size: 10.5px; font-weight: 800; color: #0369a1; background: #e0f2fe; border: 1px solid #bae6fd; border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
+.mp-tr { font-size: 9.5px; font-weight: 800; color: #0369a1; margin-left: 2px; white-space: nowrap; }
 .mp-cur-tag { margin-left: auto; font-size: 11px; font-weight: 800; color: #1d4ed8; white-space: nowrap; }
 .mp-desc { font-size: 12px; font-weight: 700; color: #475569; margin: 0 2px 10px; }
 .mp-desc span { color: #94a3b8; font-weight: 600; }
-.mp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 6px; }
+.mp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
 .mp-class-btn {
   display: inline-flex; align-items: baseline; justify-content: center; gap: 2px;
   background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 9px 2px;

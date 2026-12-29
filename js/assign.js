@@ -380,7 +380,7 @@ function startSwapRecommend(ev, sId){
   if(ev){ ev.preventDefault(); ev.stopPropagation(); }
   const s = findStudentById(sId);
   if(!s) return;
-  if(s.isTrans){ showToast('✈️ 전학 예정 학생은 맞교환 대상이 될 수 없어요.', 2400); return; }
+  // ✈️ 전학 예정 학생도 ⇄ 모드로 들어갈 수 있다 — 초록 추천에서는 빠지고, 다른 반 학생의 ⇄ 버튼으로 직접 교환
   if((s.joinWith || []).length){ showToast('🤝 쌍둥이 합반 학생은 짝과 함께 움직여야 해서 추천 맞교환에서 빼두었어요.', 2800); return; }
   if(curStep !== 2 || viewMode !== '4th'){ showToast('2. 반배정 보드에서만 맞교환 추천을 쓸 수 있어요.', 2400); return; }
   const pop = document.getElementById('dotPopover');
@@ -395,7 +395,9 @@ function startSwapRecommend(ev, sId){
   }
   renderBoard();
   if(swapRecSource && swapRecSet.size === 0){
-    showToast(`[${s.name}] 조건에 맞는 초록 추천 학생이 없어요. 다른 반 학생을 누르면 직접 맞교환할 수 있어요.`, 3600);
+    showToast(s.isTrans
+      ? `✈️ [${s.name}] 전학 예정 학생은 초록 추천 없이, 다른 반 학생 카드의 ⇄ 버튼을 누르면 직접 교환할 수 있어요.`
+      : `[${s.name}] 조건에 맞는 초록 추천 학생이 없어요. 다른 반 학생 카드의 ⇄ 버튼을 누르면 직접 맞교환할 수 있어요.`, 3600);
   }
 }
 
@@ -422,7 +424,8 @@ function handleSwapRecCardClick(sId){
 // 맞바꾸기 전에 실제 배치로 계산한 경고 목록 (성별 다름 · 분반/합반/동명이인 충돌)
 function getSwapWarnings(src, tgt, c1, c2){
   const w = [];
-  if(src.gender !== tgt.gender) w.push(`• 성별이 다릅니다 (${src.gender} ↔ ${tgt.gender}) → 두 반의 남녀 성비가 바뀝니다.`);
+  if(src.gender !== tgt.gender && !(src.isTrans && tgt.isTrans)) w.push(`• 성별이 다릅니다 (${src.gender} ↔ ${tgt.gender}) → 두 반의 남녀 성비가 바뀝니다.`);
+  if(!!src.isTrans !== !!tgt.isTrans) w.push(`• ✈️ 전학 예정 학생과 재적 학생을 맞바꾸면 두 반의 재적(남·여) 인원이 1명씩 바뀝니다.`);
   const backup1 = g4Data[c1], backup2 = g4Data[c2];
   g4Data[c1] = backup1.filter(x => x.id !== src.id).concat([tgt]);
   g4Data[c2] = backup2.filter(x => x.id !== tgt.id).concat([src]);
@@ -447,7 +450,9 @@ function getSwapWarnings(src, tgt, c1, c2){
 // 맞교환 전 확인창 — 학생·충돌 경고를 한 번의 confirm에 함께 표시
 function confirmSwapDialog(src, tgt, c1, c2){
   const warnings = getSwapWarnings(src, tgt, c1, c2);
-  let msg = `🔄 [${c1}반 ${src.name}] ↔ [${c2}반 ${tgt.name}]\n두 학생의 반을 맞교환할까요?`;
+  const trTag = s => s.isTrans ? ' ✈️전학예정' : '';
+  let msg = `🔄 [${c1}반 ${src.name}${trTag(src)}] ↔ [${c2}반 ${tgt.name}${trTag(tgt)}]\n두 학생의 반을 맞교환할까요?`;
+  if(src.isTrans && tgt.isTrans) msg += `\n(✈️ 전학 예정끼리 교환 — 재적 인원 변동 없음)`;
   if(warnings.length) msg += `\n\n⚠️ 주의\n` + warnings.join('\n');
   return window.confirm(msg);
 }
@@ -498,18 +503,23 @@ function renderMovePicker(){
   const cur = s ? findG4ClassOf(s.id) : null;
   if(!s || !cur){ closeMovePicker(); return; }
   const countActive = sym => (g4Data[sym] || []).filter(x => !x.isTrans).length;
+  const countTrans = sym => (g4Data[sym] || []).filter(x => x.isTrans).length;
   const btns = G4_SYMBOLS.map(sym => {
     const cnt = countActive(sym);
+    const tr = countTrans(sym);
     const isCur = sym === cur;
-    return `<button type="button" class="mp-class-btn${isCur ? ' cur' : ''}" ${isCur ? 'disabled' : ''} onclick="pickMoveTarget('${sym}')" title="${isCur ? '현재 담긴 반' : sym + '반으로 이동'}"><span class="mp-sym">${sym}</span><span class="mp-cnt">(${cnt})</span></button>`;
+    return `<button type="button" class="mp-class-btn${isCur ? ' cur' : ''}" ${isCur ? 'disabled' : ''} onclick="pickMoveTarget('${sym}')" title="${isCur ? '현재 담긴 반' : sym + '반으로 이동'}"><span class="mp-sym">${sym}</span><span class="mp-cnt">(${cnt})</span>${tr ? `<span class="mp-tr" title="✈️ 전학 예정 ${tr}명">✈️${tr}</span>` : ''}</button>`;
   }).join('');
   body.innerHTML = `
     <div class="mp-student">
       <span class="mp-old">3-${s.g3Class}${s.num ? '-' + s.num : ''}</span>
       <b class="mp-name">${esc(s.name)}</b>
+      ${s.isTrans ? '<span class="mp-trans-tag">✈️ 전학 예정</span>' : ''}
       <span class="mp-cur-tag">현재 ${cur}반</span>
     </div>
-    <p class="mp-desc">이 학생 한 명만 옮길 반을 고르세요. <span>(맞교환 없이 한 방향 이동)</span></p>
+    <p class="mp-desc">${s.isTrans
+      ? '✈️ 전학 예정 학생을 옮길 반을 고르세요. <span>(재적 인원(남·여)에는 넣지 않아요)</span>'
+      : '이 학생 한 명만 옮길 반을 고르세요. <span>(맞교환 없이 한 방향 이동)</span>'}</p>
     <div class="mp-grid">${btns}</div>
     <div class="mp-foot"><button type="button" class="btn" onclick="closeMovePicker()">취소</button></div>
   `;
@@ -520,7 +530,6 @@ function openMovePicker(ev, sId){
   if(ev){ ev.preventDefault(); ev.stopPropagation(); }
   const s = findStudentById(sId);
   if(!s) return;
-  if(s.isTrans){ showToast('✈️ 전학 예정 학생은 다른 반으로 이동할 수 없어요.', 2400); return; }
   if(curStep !== 2 || viewMode !== '4th'){ showToast('2. 반배정 보드에서만 반 이동을 할 수 있어요.', 2400); return; }
   const pop = document.getElementById('dotPopover');
   if(pop) pop.style.display = 'none';
@@ -571,9 +580,16 @@ function pickMoveTarget(tgtClass){
   if(!srcClass){ closeMovePicker(); showToast('이 학생이 어느 반에 있는지 찾을 수 없어요.', 2600); return; }
   if(srcClass === tgtClass) return;
   const countActive = sym => (g4Data[sym] || []).filter(x => !x.isTrans).length;
+  const countTrans = sym => (g4Data[sym] || []).filter(x => x.isTrans).length;
   const srcBefore = countActive(srcClass), tgtBefore = countActive(tgtClass);
   const warnings = getMoveWarnings(s, srcClass, tgtClass);
-  let msg = `➡️ [${srcClass}반 ${s.name}] → [${tgtClass}반]\n이 학생을 ${tgtClass}반으로 이동할까요?\n(${srcClass}반 ${srcBefore}→${srcBefore - 1}명 · ${tgtClass}반 ${tgtBefore}→${tgtBefore + 1}명)`;
+  let msg;
+  if(s.isTrans){
+    const srcTr = countTrans(srcClass), tgtTr = countTrans(tgtClass);
+    msg = `➡️ [${srcClass}반 ${s.name}] ✈️ 전학 예정 → [${tgtClass}반]\n이 학생을 ${tgtClass}반으로 이동할까요?\n(재적 ${srcClass}반 ${srcBefore}명 · ${tgtClass}반 ${tgtBefore}명 그대로 · ✈️ 전학예정 ${srcClass}반 ${srcTr}→${srcTr - 1}명, ${tgtClass}반 ${tgtTr}→${tgtTr + 1}명)`;
+  } else {
+    msg = `➡️ [${srcClass}반 ${s.name}] → [${tgtClass}반]\n이 학생을 ${tgtClass}반으로 이동할까요?\n(${srcClass}반 ${srcBefore}→${srcBefore - 1}명 · ${tgtClass}반 ${tgtBefore}→${tgtBefore + 1}명)`;
+  }
   if(warnings.length) msg += `\n\n⚠️ 주의\n` + warnings.join('\n');
   if(!window.confirm(msg)) return;
   closeMovePicker();
@@ -581,7 +597,7 @@ function pickMoveTarget(tgtClass){
   commitBoard();
   lastAutoSwapAt = Date.now();
   renderBoard();
-  showToast(`${tgtClass}반으로 이동 완료`, 2600);
+  showToast(s.isTrans ? `✈️ ${tgtClass}반으로 이동 완료 (전학 예정)` : `${tgtClass}반으로 이동 완료`, 2600);
 }
 
 function renderSwapRecBanner(){
@@ -597,9 +613,9 @@ function renderSwapRecBanner(){
   const cnt = swapRecSet.size;
   const nearCnt = swapRecNearSet.size;
   el.innerHTML = `
-    <span class="sb-main">⇄ 맞교환 대상 선택: 3-${src.g3Class} ${esc(src.name)} (${src.gender} · 부담 ${calcStudentScore(src)}점)</span>
-    <span class="sb-hint">초록 = 추천 · 회색 학생도 눌러서 교환 가능 (확인 후)</span>
-    <span class="sb-count">${cur}반 · 추천 ${cnt}명${nearCnt ? ` (모범 여부 다른 후보 ${nearCnt}명)` : ''}</span>
+    <span class="sb-main">⇄ 맞교환 대상 선택: ${src.isTrans ? '✈️ ' : ''}3-${src.g3Class} ${esc(src.name)} (${src.gender} · 부담 ${calcStudentScore(src)}점)</span>
+    <span class="sb-hint">${src.isTrans ? '✈️ 전학 예정 — 다른 반 학생 카드의 ⇄ 버튼으로 직접 교환' : '초록 = 추천 · 회색도 ⇄ 버튼으로 교환 가능(확인 후)'}</span>
+    <span class="sb-count">${cur}반${src.isTrans ? ' · ✈️ 전학 예정' : ` · 추천 ${cnt}명${nearCnt ? ` (모범 여부 다른 후보 ${nearCnt}명)` : ''}`}</span>
     <button type="button" class="sb-cancel" onclick="cancelSwapRecommend()">취소</button>
   `;
   el.className = 'on';
@@ -949,50 +965,14 @@ function createStudentBoardCard(s, curSym, isConflict){
   const isRecSource = !!swapRecSource && swapRecSource === s.id;
   const isRecTarget = !!swapRecSource && swapRecSet.has(s.id);
   const isRecDim = !!swapRecSource && !isRecSource && !isRecTarget;
-  const canRecommend = !s.isTrans;
   const card = document.createElement('div');
   const genderClass = s.gender === '남' ? 'male' : 'female';
   card.className = `s-card ${genderClass}` + (s.isTrans ? ' is-trans' : '') + (isConflict ? ' conflict' : '') + (isSelected ? ' selected' : '') + (isRecSource ? ' swaprec-src' : '') + (isRecTarget ? ' swaprec-rec' : '') + (isRecDim ? ' swaprec-dim' : '') + (String(s.g3Class) === String(myHomeroomClass) ? ' is-my-class' : '');
   card.dataset.id = s.id;
   card.dataset.class = curSym;
 
-  // 카드(이름)를 눌러 맞교환을 시작하지 않는다 — 조정은 카드의 →(이동)·⇄(교환) 버튼으로만.
-  // (⇄ 맞교환 추천 모드가 켜져 있을 때만 대상 학생 카드를 눌러 교환한다. 드래그·길게 누르기로도 시작하지 않음)
-  let touchMoved = false;
-  let touchStartX = 0, touchStartY = 0;
-  card.addEventListener('touchstart', (e) => {
-    if(e.target && e.target.closest && e.target.closest('button')) return;   // 카드 안 버튼(→·⇄)은 카드 탭으로 처리하지 않는다
-    touchMoved = false;
-    const t0 = e.touches[0];
-    touchStartX = t0 ? t0.clientX : 0;
-    touchStartY = t0 ? t0.clientY : 0;
-  }, { passive: true });
-
-  card.addEventListener('touchmove', (e) => {
-    if(touchMoved) return;
-    const touch = e.touches[0];
-    if(!touch) return;
-    if(Math.abs(touch.clientX - touchStartX) <= 8 && Math.abs(touch.clientY - touchStartY) <= 8) return;
-    touchMoved = true;
-  }, { passive: true });
-
-  card.addEventListener('touchend', (e) => {
-    if(e.target && e.target.closest && e.target.closest('button')) return;   // 카드 안 버튼(→·⇄)은 버튼 click이 처리
-    lastCardTouchAt = Date.now();
-    if(touchMoved){ touchMoved = false; return; }   // 스크롤 중이었으면 탭 아님
-    // ⇄ 맞교환 추천 모드에서만 대상 카드 탭으로 교환
-    handleCardTap(s, curSym);
-  }, { passive: true });
-
-  card.addEventListener('touchcancel', () => {
-    touchMoved = false;
-  }, { passive: true });
-
-  // PC(마우스) 클릭 — ⇄ 맞교환 추천 모드에서만 대상 카드 클릭으로 교환 (터치 직후 합성 click 중복은 무시)
-  card.onclick = () => {
-    if(Date.now() - lastCardTouchAt < 700) return;
-    handleCardTap(s, curSym);
-  };
+  // 카드(이름·본문)를 눌러서는 아무 일도 하지 않는다 — 조정은 카드의 →(이동)·⇄(교환) 버튼으로만.
+  // (⇄ 모드에서도 카드 본문 클릭으로는 교환하지 않는다 — 스크롤 중 손이 스쳐도 안 바뀌게)
 
   // 도트 목록
   const dotsHtml = [];
@@ -1021,6 +1001,22 @@ function createStudentBoardCard(s, curSym, isConflict){
     ? `<span title="기본 단계(높을수록 우수·모범)" style="font-size:10px;font-weight:800;padding:0 4px;border-radius:4px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">${baseVal}단계</span>`
     : '';
 
+  // 카드 오른쪽 조정 버튼
+  //  · 평소: →(한 방향 이동) + ⇄(맞교환 시작) — ✈️ 전학 예정 학생도 그대로 포함
+  //  · ⇄ 모드: 모든 카드에 ⇄ 버튼만(→는 숨김). 원본 카드는 누르면 취소, 다른 카드는 누르면 교환(초록 = 추천)
+  let actsHtml;
+  if(swapRecSource){
+    actsHtml = `<div class="c-meta-acts">` + (isRecSource
+      ? `<button type="button" class="swaprec-btn swap-cancel-btn" title="맞교환 취소" aria-label="맞교환 취소" onclick="cancelSwapRecommend()">⇄</button>`
+      : `<button type="button" class="swaprec-btn target-btn${isRecTarget ? ' rec-btn' : ''}" title="${isRecTarget ? '추천 학생과 맞교환' : '이 학생과 맞교환 (확인 후)'}" aria-label="맞교환" onclick="event.stopPropagation(); handleSwapRecCardClick('${s.id}')">⇄</button>`
+    ) + `</div>`;
+  } else {
+    actsHtml = `<div class="c-meta-acts">
+        <button type="button" class="swaprec-btn move-btn" title="한 방향 이동: 이 학생만 다른 반으로 옮기기" aria-label="한 방향 이동" onclick="openMovePicker(event, '${s.id}')">→</button>
+        <button type="button" class="swaprec-btn" title="${s.isTrans ? '맞교환: 다른 반 학생을 직접 골라 바꾸기' : '맞교환 추천: 같은 성별·비슷한 부담점수 학생을 초록색으로 표시'}" aria-label="맞교환" onclick="startSwapRecommend(event, '${s.id}')">⇄</button>
+      </div>`;
+  }
+
   card.innerHTML = `
     <div class="c-top">
       <div class="name-wrap">
@@ -1035,10 +1031,7 @@ function createStudentBoardCard(s, curSym, isConflict){
           ${dotsHtml.join('')}
         </div>
       </div>
-      ${canRecommend ? `<div class="c-meta-acts">
-        <button type="button" class="swaprec-btn move-btn" title="한 방향 이동: 이 학생만 다른 반으로 옮기기" aria-label="한 방향 이동" onclick="openMovePicker(event, '${s.id}')">→</button>
-        <button type="button" class="swaprec-btn" title="맞교환 추천: 같은 성별·비슷한 부담점수 학생을 초록색으로 표시" aria-label="맞교환 추천" onclick="startSwapRecommend(event, '${s.id}')">⇄</button>
-      </div>` : ''}
+      ${actsHtml}
     </div>
     ${isRecSource ? `<span class="swaprec-tag src">🔵 바꿀 학생</span>` : (isRecTarget ? `<span class="swaprec-tag rec">🟢 추천</span>` : '')}
     ${chipsHtml.length ? `<div style="display:flex;gap:3px;flex-wrap:wrap;">${chipsHtml.join('')}</div>` : ''}
@@ -1048,14 +1041,8 @@ function createStudentBoardCard(s, curSym, isConflict){
 }
 
 /* ══ 12. 맞바꾸기(스왑) 인터랙션 ══ */
-function handleCardTap(s, curSym){
-  if(viewMode !== '4th') return;
-  if(Date.now() - lastAutoSwapAt < 300) return;
-  if(Date.now() - lastBoardScrollAt < 300) return;   // 스크롤 직후 우발 탭 방지
-  // 일반 모드(⇄ 모드 꺼짐)에서는 카드 이름을 눌러도 맞교환을 시작하지 않는다 — →(이동)·⇄(교환) 버튼으로만
-  if(!swapRecSource) return;
-  handleSwapRecCardClick(s.id);
-}
+// 카드 본문(이름) 탭으로는 교환하지 않는다 — 교환은 오직 카드의 ⇄ 버튼으로만 (스크롤 중 우발 탭 방지)
+function handleCardTap(s, curSym){ /* 카드 본문 탭은 아무 일도 하지 않음 */ }
 
 function handleSwapStudents(src, dest){
   if(!src || !dest || src.studentId === dest.studentId) return;

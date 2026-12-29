@@ -329,6 +329,19 @@ header {
 .s-card.swaprec-dim { opacity: .58; }
 .s-card.swaprec-dim:hover { filter: brightness(0.97); box-shadow: 0 0 0 2px #94a3b8; opacity: .85; }
 .s-card.swaprec-dim .swaprec-btn { display: none; }
+/* 맞교환 추천 모드에서도 담임 반 학생은 흐리지 않고 회색 테두리로 또렷하게(노란 형광펜 유지) */
+.s-card.swaprec-dim.is-my-class {
+  opacity: 1;
+  border-color: #64748b;
+  box-shadow: 0 0 0 1px rgba(100,116,139,.28);
+}
+.s-card.swaprec-dim.is-my-class:hover {
+  opacity: 1;
+  filter: brightness(0.97);
+  border-color: #475569;
+  box-shadow: 0 0 0 2px #94a3b8;
+}
+.s-card.swaprec-dim.is-my-class .s-name { color: #0f172a; }
 .swaprec-tag {
   align-self: flex-start; font-size: 9px; font-weight: 900; line-height: 1.25;
   padding: 1px 4px; border-radius: 4px; white-space: nowrap;

@@ -953,60 +953,19 @@ function createStudentBoardCard(s, curSym, isConflict){
   const card = document.createElement('div');
   const genderClass = s.gender === '남' ? 'male' : 'female';
   card.className = `s-card ${genderClass}` + (s.isTrans ? ' is-trans' : '') + (isConflict ? ' conflict' : '') + (isSelected ? ' selected' : '') + (isRecSource ? ' swaprec-src' : '') + (isRecTarget ? ' swaprec-rec' : '') + (isRecDim ? ' swaprec-dim' : '') + (String(s.g3Class) === String(myHomeroomClass) ? ' is-my-class' : '');
-  card.draggable = true;
   card.dataset.id = s.id;
   card.dataset.class = curSym;
 
-  // 마우스 드래그 & 드롭 이벤트
-  card.ondragstart = (e) => {
-    dragSource = { fromClass: curSym, studentId: s.id };
-    card.classList.add('selected');
-    e.dataTransfer.setData('text/plain', s.id);
-  };
-  card.ondragover = (e) => {
-    e.preventDefault();
-    card.classList.add('swap-target');
-  };
-  card.ondragleave = () => {
-    card.classList.remove('swap-target');
-  };
-  card.ondrop = (e) => {
-    e.preventDefault();
-    card.classList.remove('swap-target');
-    if(dragSource && dragSource.studentId !== s.id){
-      handleSwapStudents(dragSource, { toClass: curSym, studentId: s.id });
-      dragSource = null;
-    }
-  };
-  card.ondragend = () => {
-    card.classList.remove('selected');
-    document.querySelectorAll('.s-card').forEach(c => c.classList.remove('swap-target'));
-    dragSource = null;
-  };
-
-  // 모바일 터치: 누른 채 8px 넘게 웅직이면 스크롤로 보고 탭·길게 누르기·교환을 모두 취소
-  // (길게 0.5초 정지 후 누르면 맞교환 추천 모드)
+  // 카드(이름)를 눌러 맞교환을 시작하지 않는다 — 조정은 카드의 →(이동)·⇄(교환) 버튼으로만.
+  // (⇄ 맞교환 추천 모드가 켜져 있을 때만 대상 학생 카드를 눌러 교환한다. 드래그·길게 누르기로도 시작하지 않음)
   let touchMoved = false;
   let touchStartX = 0, touchStartY = 0;
-  let longPressTimer = null;
-  let longPressFired = false;
   card.addEventListener('touchstart', (e) => {
     if(e.target && e.target.closest && e.target.closest('button')) return;   // 카드 안 버튼(→·⇄)은 카드 탭으로 처리하지 않는다
     touchMoved = false;
-    longPressFired = false;
     const t0 = e.touches[0];
     touchStartX = t0 ? t0.clientX : 0;
     touchStartY = t0 ? t0.clientY : 0;
-    dragSource = { fromClass: curSym, studentId: s.id };
-    if(canRecommend && !(s.joinWith || []).length && curStep === 2 && viewMode === '4th'){
-      clearTimeout(longPressTimer);
-      longPressTimer = setTimeout(() => {
-        longPressTimer = null;
-        if(touchMoved) return;
-        longPressFired = true;
-        startSwapRecommend(null, s.id);
-      }, 500);
-    }
   }, { passive: true });
 
   card.addEventListener('touchmove', (e) => {
@@ -1015,32 +974,24 @@ function createStudentBoardCard(s, curSym, isConflict){
     if(!touch) return;
     if(Math.abs(touch.clientX - touchStartX) <= 8 && Math.abs(touch.clientY - touchStartY) <= 8) return;
     touchMoved = true;
-    if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
-    dragSource = null;
   }, { passive: true });
 
   card.addEventListener('touchend', (e) => {
     if(e.target && e.target.closest && e.target.closest('button')) return;   // 카드 안 버튼(→·⇄)은 버튼 click이 처리
     lastCardTouchAt = Date.now();
-    if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
-    if(longPressFired){ longPressFired = false; dragSource = null; return; }
-    if(touchMoved){ touchMoved = false; dragSource = null; return; }   // 스크롤 중이었으면 탭 아님
-    dragSource = null;
-    // 탭 방식 스왑
+    if(touchMoved){ touchMoved = false; return; }   // 스크롤 중이었으면 탭 아님
+    // ⇄ 맞교환 추천 모드에서만 대상 카드 탭으로 교환
     handleCardTap(s, curSym);
   }, { passive: true });
 
   card.addEventListener('touchcancel', () => {
-    if(longPressTimer){ clearTimeout(longPressTimer); longPressTimer = null; }
     touchMoved = false;
-    longPressFired = false;
-    dragSource = null;
   }, { passive: true });
 
-  // PC(마우스) 클릭 스왑 — 터치 직후 브라우저가 보내는 합성 click 중복은 무시
-  card.onclick = (e) => {
+  // PC(마우스) 클릭 — ⇄ 맞교환 추천 모드에서만 대상 카드 클릭으로 교환 (터치 직후 합성 click 중복은 무시)
+  card.onclick = () => {
     if(Date.now() - lastCardTouchAt < 700) return;
-    if(!dragSource) handleCardTap(s, curSym);
+    handleCardTap(s, curSym);
   };
 
   // 도트 목록
@@ -1101,20 +1052,9 @@ function handleCardTap(s, curSym){
   if(viewMode !== '4th') return;
   if(Date.now() - lastAutoSwapAt < 300) return;
   if(Date.now() - lastBoardScrollAt < 300) return;   // 스크롤 직후 우발 탭 방지
-  if(swapRecSource){ handleSwapRecCardClick(s.id); return; }
-  if(!tapSwapSource){
-    tapSwapSource = { fromClass: curSym, studentId: s.id, name: s.name, gender: s.gender };
-    showToast(`🔄 [${s.name}] 선택됨! 맞바꿀 다른 학생 카드를 눌러주세요. (같은 카드 누르면 취소)`, 3500);
-    renderBoard();
-  } else if(tapSwapSource.studentId === s.id){
-    tapSwapSource = null;
-    showToast('선택이 취소되었습니다.', 1500);
-    renderBoard();
-  } else {
-    const src = tapSwapSource;
-    tapSwapSource = null;
-    handleSwapStudents(src, { toClass: curSym, studentId: s.id });
-  }
+  // 일반 모드(⇄ 모드 꺼짐)에서는 카드 이름을 눌러도 맞교환을 시작하지 않는다 — →(이동)·⇄(교환) 버튼으로만
+  if(!swapRecSource) return;
+  handleSwapRecCardClick(s.id);
 }
 
 function handleSwapStudents(src, dest){

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>학급 반편성 프로그램</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="styles.css?v=20261229j">
+<link rel="stylesheet" href="styles.css?v=20261229k">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
       <span class="leg-item"><span class="dot spec"></span> 특수통합 (3점)</span>
       <span class="leg-item"><span class="dot model"></span> 모범아</span>
       <span class="leg-item"><span class="dot parent"></span> 학부모</span>
-      <span style="margin-left:auto; font-size:11px; color:#64748b; text-align:right; line-height:1.5;">(점을 누르면 상세 사유가 팝오버로 뜹니다)<br>💡 카드 탭 = 맞교환 · <b>→</b> 한 방향 이동 · <b>⇄</b> 추천</span>
+      <span style="margin-left:auto; font-size:11px; color:#64748b; text-align:right; line-height:1.5;">(점을 누르면 상세 사유가 팝오버로 뜹니다)<br>💡 카드의 <b>→</b>(이동) · <b>⇄</b>(교환) 버튼으로 조정하세요</span>
     </div>
 
     <!-- 맞교환 추천 모드: 상단 컴팩트 배너 -->
@@ -107,7 +107,7 @@
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
       <div id="boardAutoAssignWrap" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <button class="btn pri" id="btnAutoAssignTop" onclick="confirmAndRunAutoAssign()" style="padding:8px 16px; font-weight:900; white-space:nowrap;">✨ 10개 반 자동 배정 실행하기</button>
-        <span style="font-size:12px; color:var(--sub);">💡 학생 카드를 눌러 다른 학생을 누르면 <b>1:1 맞바꾸기</b> · 카드의 <b>→</b>는 한 방향 이동</span>
+        <span style="font-size:12px; color:var(--sub);">💡 카드의 <b>→</b>(이동) · <b>⇄</b>(교환) 버튼으로 조정하세요</span>
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;">
         <div style="display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#fff;">
@@ -326,10 +326,10 @@
 <!-- 토스트 -->
 <div id="toastBox"></div>
 
-<script defer src="js/state.js?v=20261229j"></script>
-<script defer src="js/ui.js?v=20261229j"></script>
-<script defer src="js/assign.js?v=20261229j"></script>
-<script defer src="js/app.js?v=20261229j"></script>
+<script defer src="js/state.js?v=20261229k"></script>
+<script defer src="js/ui.js?v=20261229k"></script>
+<script defer src="js/assign.js?v=20261229k"></script>
+<script defer src="js/app.js?v=20261229k"></script>
 
 </body>
 </html>

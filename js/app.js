@@ -782,6 +782,11 @@ async function doLogout(){
 }
 
 function openClassSwitchModal(){
+  const homeroom = myHomeroomClass || curClass;
+  const msg = homeroom
+    ? `⚠️ 반 변경\n\n현재 ${homeroom}반 담임 화면입니다.\n다른 반으로 변경하시겠습니까?`
+    : `⚠️ 반 변경\n\n현재 담당 반이 지정되지 않았습니다.\n다른 반으로 변경하시겠습니까?`;
+  if(!window.confirm(msg)) return;
   const grid = document.getElementById('switchClassGrid');
   grid.innerHTML = '';
   for(let i=1; i<=NUM_G3; i++){

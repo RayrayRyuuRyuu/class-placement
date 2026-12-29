@@ -429,6 +429,14 @@ function getSwapWarnings(src, tgt, c1, c2){
   return w;
 }
 
+// 맞교환 전 확인창 — 학생·충돌 경고를 한 번의 confirm에 함께 표시
+function confirmSwapDialog(src, tgt, c1, c2){
+  const warnings = getSwapWarnings(src, tgt, c1, c2);
+  let msg = `🔄 [${c1}반 ${src.name}] ↔ [${c2}반 ${tgt.name}]\n두 학생의 반을 맞교환할까요?`;
+  if(warnings.length) msg += `\n\n⚠️ 주의\n` + warnings.join('\n');
+  return window.confirm(msg);
+}
+
 function manualSwapWithRecSource(targetId){
   const src = swapRecSource ? findStudentById(swapRecSource) : null;
   const tgt = findStudentById(targetId);
@@ -436,11 +444,7 @@ function manualSwapWithRecSource(targetId){
   const c1 = findG4ClassOf(src.id);
   const c2 = findG4ClassOf(tgt.id);
   if(!c1 || !c2 || c1 === c2) return;
-  const warnings = getSwapWarnings(src, tgt, c1, c2);
-  if(warnings.length){
-    const msg = `${c2}반 ${tgt.name} 학생과 맞교환할까요? (추천 학생 아님)\n\n` + warnings.join('\n') + `\n\n확인을 누르면 바꾸고, 충돌은 빨간 테두리로 표시됩니다.`;
-    if(!window.confirm(msg)) return;
-  }
+  if(!confirmSwapDialog(src, tgt, c1, c2)) return;
   executeSwap(src, tgt, c1, c2);
   commitBoard();
   swapRecSource = null;
@@ -461,6 +465,7 @@ function confirmSwapRecommend(targetId){
     renderBoard();
     return;
   }
+  if(!confirmSwapDialog(src, tgt, c1, c2)) return;
   executeSwap(src, tgt, c1, c2);
   commitBoard();
   swapRecSource = null;
@@ -1008,6 +1013,8 @@ function handleSwapStudents(src, dest){
   const c2 = findG4ClassOf(s2.id);
   if(!c1 || !c2) return;
   if(c1 === c2){ renderBoard(); showToast('같은 반 학생끼리는 바꿀 필요가 없습니다.', 1800); return; }
+
+  if(!confirmSwapDialog(s1, s2, c1, c2)){ renderBoard(); return; }
 
   executeSwap(s1, s2, c1, c2);
   commitBoard();
